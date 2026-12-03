@@ -1,0 +1,46 @@
+{
+  "LockAll": false,
+  "SnapToGrid": true,
+  "AutoThemeEnabled": true,
+  "AutoThemeApps": true,
+  "AutoThemeSystem": true,
+  "Widgets": [
+    {
+      "Id": "weather-1",
+      "Type": "weather",
+      "Enabled": true,
+      "Left": null,
+      "Top": null,
+      "Size": "large",
+      "Topmost": false,
+      "Locked": false,
+      "Opacity": 1,
+      "Settings": {
+        "City": "",
+        "Lat": null,
+        "Lon": null,
+        "QWeatherHost": "your-api-host.qweatherapi.com",
+        "QWeatherKey": "your-qweather-api-key"
+      }
+    },
+    {
+      "Id": "sun-1",
+      "Type": "sun",
+      "Enabled": true,
+      "Left": null,
+      "Top": null,
+      "Size": "medium",
+      "Topmost": false,
+      "Locked": false,
+      "Opacity": 1,
+      "Settings": {
+        "City": "",
+        "Lat": 39.9042,
+        "Lon": 116.4074,
+        "Heading": 180,
+        "ShowCompass": true,
+        "AutoLocate": true
+      }
+    }
+  ]
+}

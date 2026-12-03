@@ -1,0 +1,261 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Net;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Web.Script.Serialization;
+
+namespace DeskWidgets
+{
+    public class GeoLocationResult
+    {
+        public string City;
+        public double Lat;
+        public double Lon;
+        public string Ip;
+        public string Source;
+    }
+
+    /// <summary>
+    /// 共享地理定位服务（供天气卡片与太阳位置共用）：
+    /// 1. 优先通过国内直连接口获取本机真实宽带公网 IP（绕开代理/TUN 海外节点漂移）
+    /// 2. 将真实 IP 交给用户的和风天气 GeoAPI (/geo/v2/city/lookup) 解析城市与经纬度
+    /// 3. 若未配置和风 Key 或解析失败，自动回退国内城市名 / Open-Meteo / ip-api
+    /// </summary>
+    public static class GeoLocateService
+    {
+        private static readonly JavaScriptSerializer Ser = new JavaScriptSerializer { MaxJsonLength = 8 * 1024 * 1024 };
+
+        public static Tuple<string, string> ResolveQWeatherCreds(WidgetInstanceConfig cfg)
+        {
+            string host = cfg != null ? cfg.GetString("QWeatherHost", "").Trim() : "";
+            string key = cfg != null ? cfg.GetString("QWeatherKey", "").Trim() : "";
+
+            // 若当前组件（如太阳位置）本身未存 Key，则自动从 widgets-config.json 或 weather-config.json 复用
+            if (string.IsNullOrEmpty(host) || string.IsNullOrEmpty(key))
+            {
+                try
+                {
+                    if (File.Exists(ConfigStore.ConfigPath))
+                    {
+                        var appCfg = Ser.Deserialize<AppConfig>(File.ReadAllText(ConfigStore.ConfigPath, Encoding.UTF8));
+                        if (appCfg != null && appCfg.Widgets != null)
+                        {
+                            foreach (var w in appCfg.Widgets)
+                            {
+                                string h = w.GetString("QWeatherHost", "").Trim();
+                                string k = w.GetString("QWeatherKey", "").Trim();
+                                if (!string.IsNullOrEmpty(h) && !string.IsNullOrEmpty(k))
+                                {
+                                    host = h; key = k; break;
+                                }
+                            }
+                        }
+                    }
+                }
+                catch { }
+            }
+
+            if (string.IsNullOrEmpty(host) || string.IsNullOrEmpty(key))
+            {
+                try
+                {
+                    string oldPath = Path.Combine(ConfigStore.BaseDir, "weather-config.json");
+                    if (File.Exists(oldPath))
+                    {
+                        var d = Ser.Deserialize<Dictionary<string, object>>(File.ReadAllText(oldPath, Encoding.UTF8));
+                        if (d != null)
+                        {
+                            if (string.IsNullOrEmpty(host) && d.ContainsKey("QWeatherHost")) host = Convert.ToString(d["QWeatherHost"]).Trim();
+                            if (string.IsNullOrEmpty(key) && d.ContainsKey("QWeatherKey")) key = Convert.ToString(d["QWeatherKey"]).Trim();
+                        }
+                    }
+                }
+                catch { }
+            }
+
+            host = Regex.Replace(host ?? "", "^https?://", "").Trim().TrimEnd('/');
+            key = (key ?? "").Trim();
+            return Tuple.Create(host, key);
+        }
+
+        public static GeoLocationResult LocateByIp(string qHost, string qKey)
+        {
+            ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
+            qHost = Regex.Replace(qHost ?? "", "^https?://", "").Trim().TrimEnd('/');
+            qKey = (qKey ?? "").Trim();
+
+            string realIp = null;
+            string fallbackCity = null;
+
+            // 1. 优先用国内直连接口拿真实宽带 IP（代理规则模式下直连不走香港/海外节点）
+            try
+            {
+                var ipip = GetJson("https://myip.ipip.net/json", 5, null);
+                var data = ipip != null && ipip.ContainsKey("data") ? ipip["data"] as Dictionary<string, object> : null;
+                if (data != null)
+                {
+                    if (data.ContainsKey("ip")) realIp = Convert.ToString(data["ip"]).Trim();
+                    var locs = data.ContainsKey("location") ? data["location"] as ArrayList : null;
+                    if (locs != null)
+                    {
+                        // ["中国","省","市","区","运营商"] -> 取最细粒度的市/区名
+                        for (int i = Math.Min(3, locs.Count - 1); i >= 1; i--)
+                        {
+                            string s = Convert.ToString(locs[i]).Trim();
+                            if (!string.IsNullOrEmpty(s)) { fallbackCity = s; break; }
+                        }
+                    }
+                }
+            }
+            catch { }
+
+            if (string.IsNullOrEmpty(realIp))
+            {
+                try
+                {
+                    string raw = GetText("https://whois.pconline.com.cn/ipJson.jsp?json=true", 5, Encoding.GetEncoding("GBK"));
+                    var m = Regex.Match(raw, "\"ip\"\\s*:\\s*\"([0-9\\.]+)\"");
+                    if (m.Success) realIp = m.Groups[1].Value;
+                    var mc = Regex.Match(raw, "\"city\"\\s*:\\s*\"([^\"]+)\"");
+                    if (mc.Success && !string.IsNullOrEmpty(mc.Groups[1].Value)) fallbackCity = mc.Groups[1].Value;
+                }
+                catch { }
+            }
+
+            // 2. 用拿到的真实公网 IP 直接请求用户的和风天气 GeoAPI 解析城市与精准经纬度
+            if (!string.IsNullOrEmpty(realIp) && !string.IsNullOrEmpty(qHost) && !string.IsNullOrEmpty(qKey))
+            {
+                try
+                {
+                    var qw = LookupQWeather(realIp, qHost, qKey);
+                    if (qw != null)
+                    {
+                        qw.Ip = realIp;
+                        qw.Source = "和风天气 IP 定位";
+                        return qw;
+                    }
+                }
+                catch { }
+            }
+
+            // 3. 若未配和风 Key 但拿到了国内城市名，则用城市名解析坐标
+            if (!string.IsNullOrEmpty(fallbackCity))
+            {
+                try
+                {
+                    var byCity = ResolveCity(fallbackCity, qHost, qKey);
+                    byCity.Ip = realIp;
+                    byCity.Source = "国内 IP 定位";
+                    return byCity;
+                }
+                catch { }
+            }
+
+            // 4. 最终回退海外 ip-api（适用于用户在海外或直连环境）
+            var ipApi = GetJson("http://ip-api.com/json/?lang=zh-CN", 6, null);
+            return new GeoLocationResult
+            {
+                City = Convert.ToString(ipApi["city"]),
+                Lat = Convert.ToDouble(ipApi["lat"], CultureInfo.InvariantCulture),
+                Lon = Convert.ToDouble(ipApi["lon"], CultureInfo.InvariantCulture),
+                Ip = ipApi.ContainsKey("query") ? Convert.ToString(ipApi["query"]) : realIp,
+                Source = "ip-api"
+            };
+        }
+
+        public static GeoLocationResult ResolveCity(string name, string qHost, string qKey)
+        {
+            ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
+            qHost = Regex.Replace(qHost ?? "", "^https?://", "").Trim().TrimEnd('/');
+            qKey = (qKey ?? "").Trim();
+
+            if (!string.IsNullOrEmpty(qHost) && !string.IsNullOrEmpty(qKey))
+            {
+                try
+                {
+                    var qw = LookupQWeather(name, qHost, qKey);
+                    if (qw != null)
+                    {
+                        qw.Source = "和风天气";
+                        return qw;
+                    }
+                }
+                catch { }
+            }
+
+            string q = Uri.EscapeDataString(name);
+            var om = GetJson("https://geocoding-api.open-meteo.com/v1/search?count=5&language=zh&name=" + q, 6, null);
+            var results = om != null && om.ContainsKey("results") ? om["results"] as ArrayList : null;
+            if (results != null && results.Count > 0)
+            {
+                var hit = (Dictionary<string, object>)results[0];
+                return new GeoLocationResult
+                {
+                    City = Convert.ToString(hit["name"]),
+                    Lat = Convert.ToDouble(hit["latitude"], CultureInfo.InvariantCulture),
+                    Lon = Convert.ToDouble(hit["longitude"], CultureInfo.InvariantCulture),
+                    Source = "Open-Meteo"
+                };
+            }
+            throw new Exception("找不到城市：" + name);
+        }
+
+        private static GeoLocationResult LookupQWeather(string locationParam, string qHost, string qKey)
+        {
+            string q = Uri.EscapeDataString(locationParam);
+            var g = GetJson("https://" + qHost + "/geo/v2/city/lookup?location=" + q + "&lang=zh", 6,
+                new Dictionary<string, string> { { "X-QW-Api-Key", qKey } });
+            if (g != null && Convert.ToString(g["code"]) == "200")
+            {
+                var locs = g.ContainsKey("location") ? g["location"] as ArrayList : null;
+                if (locs != null && locs.Count > 0)
+                {
+                    var hit = (Dictionary<string, object>)locs[0];
+                    return new GeoLocationResult
+                    {
+                        City = Convert.ToString(hit["name"]),
+                        Lat = Convert.ToDouble(hit["lat"], CultureInfo.InvariantCulture),
+                        Lon = Convert.ToDouble(hit["lon"], CultureInfo.InvariantCulture)
+                    };
+                }
+            }
+            return null;
+        }
+
+        private static string GetText(string url, int timeoutSec, Encoding enc)
+        {
+            var req = (HttpWebRequest)WebRequest.Create(url);
+            req.Timeout = timeoutSec * 1000;
+            req.ReadWriteTimeout = timeoutSec * 1000;
+            req.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
+            req.UserAgent = "DeskWidgets/1.0";
+            using (var resp = (HttpWebResponse)req.GetResponse())
+            using (var sr = new StreamReader(resp.GetResponseStream(), enc ?? Encoding.UTF8))
+            {
+                return sr.ReadToEnd();
+            }
+        }
+
+        private static Dictionary<string, object> GetJson(string url, int timeoutSec, Dictionary<string, string> headers)
+        {
+            var req = (HttpWebRequest)WebRequest.Create(url);
+            req.Timeout = timeoutSec * 1000;
+            req.ReadWriteTimeout = timeoutSec * 1000;
+            req.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
+            req.UserAgent = "DeskWidgets/1.0";
+            if (headers != null)
+            {
+                foreach (var kv in headers) req.Headers.Add(kv.Key, kv.Value);
+            }
+            using (var resp = (HttpWebResponse)req.GetResponse())
+            using (var sr = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
+            {
+                return Ser.Deserialize<Dictionary<string, object>>(sr.ReadToEnd());
+            }
+        }
+    }
+}

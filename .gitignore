@@ -1,0 +1,20 @@
+# Local runtime configs (may contain personal API keys & coordinates)
+widgets-config.json
+weather-config.json
+sun-config.json
+*.local.json
+
+# Built binaries, shortcuts & logs
+DeskWidgets.exe
+*.exe
+*.pdb
+*.lnk
+*.log
+*.tmp
+
+# Personal screenshots / scratch
+IMG_*.PNG
+IMG_*.JPG
+*.bak
+.DS_Store
+Thumbs.db
