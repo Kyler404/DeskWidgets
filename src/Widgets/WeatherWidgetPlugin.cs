@@ -648,7 +648,7 @@ namespace DeskWidgets
             var req = (HttpWebRequest)WebRequest.Create(url);
             req.Timeout = timeoutSec * 1000;
             req.ReadWriteTimeout = timeoutSec * 1000;
-            req.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
+            req.AutomaticDecompression = DecompressionMethods.GZip;
             req.UserAgent = "DeskWidgets/1.0 (Windows desktop widget)";
             if (headers != null)
             {

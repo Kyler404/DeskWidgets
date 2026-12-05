@@ -78,6 +78,8 @@ namespace DeskWidgets
         public bool? AutoThemeEnabled { get; set; }
         public bool? AutoThemeApps { get; set; }
         public bool? AutoThemeSystem { get; set; }
+        public string QWeatherHost { get; set; }
+        public string QWeatherKey { get; set; }
         public List<WidgetInstanceConfig> Widgets { get; set; }
 
         public AppConfig()
@@ -127,6 +129,10 @@ namespace DeskWidgets
                                 if (w.Opacity <= 0.1 || w.Opacity > 1.0) w.Opacity = 1.0;
                                 if (w.Settings == null) w.Settings = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
                                 else w.Settings = new Dictionary<string, object>(w.Settings, StringComparer.OrdinalIgnoreCase);
+                                if (string.IsNullOrWhiteSpace(cfg.QWeatherHost) && !string.IsNullOrWhiteSpace(w.GetString("QWeatherHost")))
+                                    cfg.QWeatherHost = w.GetString("QWeatherHost").Trim();
+                                if (string.IsNullOrWhiteSpace(cfg.QWeatherKey) && !string.IsNullOrWhiteSpace(w.GetString("QWeatherKey")))
+                                    cfg.QWeatherKey = w.GetString("QWeatherKey").Trim();
                             }
                             return cfg;
                         }

@@ -252,7 +252,25 @@ namespace DeskWidgets
             }
         }
 
-        private void SaveConfig() { ConfigStore.Save(Config); }
+        private void SaveConfig()
+        {
+            // 若任意天气卡片保存了和风 API Key，同步保存到全局配置，防止删光组件后丢失 Key
+            if (Config != null && Config.Widgets != null)
+            {
+                foreach (var w in Config.Widgets)
+                {
+                    string h = w.GetString("QWeatherHost", "").Trim();
+                    string k = w.GetString("QWeatherKey", "").Trim();
+                    if (!string.IsNullOrEmpty(h) && !string.IsNullOrEmpty(k))
+                    {
+                        Config.QWeatherHost = h;
+                        Config.QWeatherKey = k;
+                        break;
+                    }
+                }
+            }
+            ConfigStore.Save(Config);
+        }
 
         private void LaunchHost(WidgetInstanceConfig wCfg)
         {
