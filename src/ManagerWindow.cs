@@ -65,10 +65,11 @@ namespace DeskWidgets
             });
             titleStack.Children.Add(new TextBlock
             {
-                Text = "统一管理所有桌面小组件 · 贴合桌面层（按 Win+D 不消失）· 关闭此窗口后小组件继续在托盘后台运行",
+                Text = "贴合桌面层（按 Win+D 不消失）· 关闭窗口后在系统托盘继续运行",
                 FontSize = 12,
                 Foreground = Brush("#FF64748B"),
-                Margin = new Thickness(0, 3, 0, 0)
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                Margin = new Thickness(0, 3, 12, 0)
             });
             hdrGrid.Children.Add(titleStack);
 
