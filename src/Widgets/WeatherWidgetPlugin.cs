@@ -125,12 +125,22 @@ namespace DeskWidgets
             var cityBox = new TextBox { Text = cfg.GetString("City", ""), FontSize = 13.5, Padding = new Thickness(6, 4, 6, 4), Margin = new Thickness(0, 0, 0, 10) };
             sp.Children.Add(cityBox);
 
-            sp.Children.Add(new TextBlock { Text = "和风天气 Host（可选，密文隐藏；留空自动沿用全局 API 设置）", FontSize = 11.5, Foreground = Brushes.DimGray, Margin = new Thickness(0, 0, 0, 4) });
-            var hostBox = new PasswordBox { Password = cfg.GetString("QWeatherHost", ""), FontSize = 12.5, Padding = new Thickness(6, 4, 6, 4), Margin = new Thickness(0, 0, 0, 8) };
+            sp.Children.Add(new TextBlock { Text = "和风天气 Host（可选，留空自动沿用全局 API 设置）", FontSize = 11.5, Foreground = Brushes.DimGray, Margin = new Thickness(0, 0, 0, 4) });
+            var hostBox = new TextBox { Text = cfg.GetString("QWeatherHost", ""), FontSize = 12.5, Padding = new Thickness(6, 4, 6, 4), Margin = new Thickness(0, 0, 0, 8) };
             sp.Children.Add(hostBox);
 
-            sp.Children.Add(new TextBlock { Text = "和风天气 API Key（可选，密文隐藏）", FontSize = 11.5, Foreground = Brushes.DimGray, Margin = new Thickness(0, 0, 0, 4) });
-            var keyBox = new PasswordBox { Password = cfg.GetString("QWeatherKey", ""), FontSize = 12.5, Padding = new Thickness(6, 4, 6, 4), Margin = new Thickness(0, 0, 0, 14) };
+            string existingKey = cfg.GetString("QWeatherKey", "").Trim();
+            string keyMask = string.IsNullOrEmpty(existingKey) ? "未单独配置" : ("当前：" + SecretStore.MaskHint(existingKey));
+            var keyHdr = new Grid { Margin = new Thickness(0, 0, 0, 4) };
+            keyHdr.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            keyHdr.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            keyHdr.Children.Add(new TextBlock { Text = "和风 API Key（留空保持不变）", FontSize = 11.5, Foreground = Brushes.DimGray });
+            var keyBadge = new TextBlock { Text = keyMask, FontSize = 11, Foreground = string.IsNullOrEmpty(existingKey) ? Brushes.SlateGray : Brushes.ForestGreen, FontFamily = new FontFamily("Consolas, Segoe UI Variable Text") };
+            Grid.SetColumn(keyBadge, 1);
+            keyHdr.Children.Add(keyBadge);
+            sp.Children.Add(keyHdr);
+
+            var keyBox = new PasswordBox { FontSize = 12.5, Padding = new Thickness(6, 4, 6, 4), Margin = new Thickness(0, 0, 0, 14) };
             sp.Children.Add(keyBox);
 
             var btnRow = new Grid();
@@ -146,8 +156,9 @@ namespace DeskWidgets
                 cfg.Set("City", "");
                 cfg.Set("Lat", null);
                 cfg.Set("Lon", null);
-                cfg.Set("QWeatherHost", hostBox.Password.Trim());
-                cfg.Set("QWeatherKey", keyBox.Password.Trim());
+                cfg.Set("QWeatherHost", hostBox.Text.Trim());
+                string typedKey = keyBox.Password.Trim();
+                if (!string.IsNullOrEmpty(typedKey)) cfg.Set("QWeatherKey", typedKey);
                 saved = true;
                 dlg.DialogResult = true;
             };
@@ -164,8 +175,9 @@ namespace DeskWidgets
                     cfg.Set("Lon", null);
                 }
                 cfg.Set("City", newCity);
-                cfg.Set("QWeatherHost", hostBox.Password.Trim());
-                cfg.Set("QWeatherKey", keyBox.Password.Trim());
+                cfg.Set("QWeatherHost", hostBox.Text.Trim());
+                string typedKey = keyBox.Password.Trim();
+                if (!string.IsNullOrEmpty(typedKey)) cfg.Set("QWeatherKey", typedKey);
                 saved = true;
                 dlg.DialogResult = true;
             };

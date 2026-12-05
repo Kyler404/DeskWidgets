@@ -8,7 +8,7 @@ namespace DeskWidgets
 {
     /// <summary>
     /// 全局 API 配置中心对话框：统一管理天气 API（和风天气）与自定义 IP/地理定位 API。
-    /// 所有 API 凭证在界面上使用密文输入框（PasswordBox）隐藏显示，在本地配置文件中使用 Windows DPAPI 加密存储。
+    /// API Key 不显示明文，仅展示首尾特征字符（如 abcd••••••1234），本地文件使用 Windows DPAPI 加密保存。
     /// </summary>
     public static class ApiSettingsDialog
     {
@@ -39,32 +39,94 @@ namespace DeskWidgets
             });
             sp.Children.Add(new TextBlock
             {
-                Text = "所有 API 信息均以密文隐藏并用本机 Windows DPAPI 加密保存；留空则自动使用免费的 Open-Meteo 天气与国内直连定位。",
+                Text = "API Key 全程密文隐藏并使用本机 DPAPI 加密保存；留空则自动使用免费的 Open-Meteo 天气与国内直连定位。",
                 FontSize = 11.5,
                 Foreground = new SolidColorBrush(Color.FromRgb(100, 116, 139)),
                 TextWrapping = TextWrapping.Wrap,
                 Margin = new Thickness(0, 0, 0, 10)
             });
 
-            sp.Children.Add(MakeFieldHeader("API Host（例如：xxx.re.qweatherapi.com）", !string.IsNullOrWhiteSpace(cfg.QWeatherHost)));
-            var hostBox = new PasswordBox
+            sp.Children.Add(new TextBlock
             {
-                Password = cfg.QWeatherHost ?? "",
+                Text = "API Host（例如：xxx.re.qweatherapi.com）",
+                FontSize = 12,
+                FontWeight = FontWeights.SemiBold,
+                Margin = new Thickness(0, 0, 0, 4)
+            });
+            var hostBox = new TextBox
+            {
+                Text = cfg.QWeatherHost ?? "",
                 FontSize = 13,
                 Padding = new Thickness(8, 5, 8, 5),
                 Margin = new Thickness(0, 0, 0, 10)
             };
             sp.Children.Add(hostBox);
 
-            sp.Children.Add(MakeFieldHeader("API Key", !string.IsNullOrWhiteSpace(cfg.QWeatherKey)));
+            // API Key：仅展示首尾特征，输入框为密文 PasswordBox（留空沿用当前 Key，输入新值则替换）
+            string existingKey = (cfg.QWeatherKey ?? "").Trim();
+            bool keyCleared = false;
+
+            var keyHeader = new Grid { Margin = new Thickness(0, 0, 0, 4) };
+            keyHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            keyHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            keyHeader.Children.Add(new TextBlock { Text = "API Key（输入新 Key 可替换，留空保持不变）", FontSize = 12, FontWeight = FontWeights.SemiBold });
+            var keyHintText = new TextBlock
+            {
+                FontSize = 11.5,
+                FontFamily = new FontFamily("Consolas, Segoe UI Variable Text")
+            };
+            Grid.SetColumn(keyHintText, 1);
+            keyHeader.Children.Add(keyHintText);
+            sp.Children.Add(keyHeader);
+
+            var keyRow = new Grid { Margin = new Thickness(0, 0, 0, 14) };
+            keyRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            keyRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
+            keyRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
             var keyBox = new PasswordBox
             {
-                Password = cfg.QWeatherKey ?? "",
                 FontSize = 13,
-                Padding = new Thickness(8, 5, 8, 5),
-                Margin = new Thickness(0, 0, 0, 14)
+                Padding = new Thickness(8, 5, 8, 5)
             };
-            sp.Children.Add(keyBox);
+            keyRow.Children.Add(keyBox);
+
+            var clearKeyBtn = new Button { Content = "清除", Padding = new Thickness(10, 4, 10, 4) };
+            Grid.SetColumn(clearKeyBtn, 2);
+            keyRow.Children.Add(clearKeyBtn);
+            sp.Children.Add(keyRow);
+
+            Action updateKeyHint = () =>
+            {
+                string cur = keyCleared ? "" : existingKey;
+                if (!string.IsNullOrEmpty(cur))
+                {
+                    keyHintText.Text = "当前：" + SecretStore.MaskHint(cur);
+                    keyHintText.Foreground = new SolidColorBrush(Color.FromRgb(22, 163, 74));
+                    clearKeyBtn.IsEnabled = true;
+                }
+                else
+                {
+                    keyHintText.Text = "未配置";
+                    keyHintText.Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184));
+                    clearKeyBtn.IsEnabled = false;
+                }
+            };
+            updateKeyHint();
+
+            clearKeyBtn.Click += (s, e) =>
+            {
+                keyCleared = true;
+                keyBox.Password = "";
+                updateKeyHint();
+            };
+
+            Func<string> getEffectiveKey = () =>
+            {
+                string typed = keyBox.Password.Trim();
+                if (!string.IsNullOrEmpty(typed)) return typed;
+                return keyCleared ? "" : existingKey;
+            };
 
             sp.Children.Add(new Separator { Margin = new Thickness(0, 0, 0, 12) });
 
@@ -85,10 +147,9 @@ namespace DeskWidgets
                 Margin = new Thickness(0, 0, 0, 6)
             });
 
-            sp.Children.Add(MakeFieldHeader("自定义定位 URL", !string.IsNullOrWhiteSpace(cfg.CustomIpApiUrl)));
-            var ipUrlBox = new PasswordBox
+            var ipUrlBox = new TextBox
             {
-                Password = cfg.CustomIpApiUrl ?? "",
+                Text = cfg.CustomIpApiUrl ?? "",
                 FontSize = 13,
                 Padding = new Thickness(8, 5, 8, 5),
                 Margin = new Thickness(0, 0, 0, 12)
@@ -125,7 +186,7 @@ namespace DeskWidgets
                 testBtn.Content = "测试中…";
                 testBox.Visibility = Visibility.Visible;
                 testText.Text = "正在请求定位与天气接口…";
-                string h = hostBox.Password.Trim(), k = keyBox.Password.Trim(), ipu = ipUrlBox.Password.Trim();
+                string h = hostBox.Text.Trim(), k = getEffectiveKey(), ipu = ipUrlBox.Text.Trim();
                 Task.Run(() => GeoLocateService.TestConnectivity(h, k, ipu)).ContinueWith(t =>
                 {
                     dlg.Dispatcher.BeginInvoke(new Action(() =>
@@ -147,10 +208,9 @@ namespace DeskWidgets
             var okBtn = new Button { Content = "保存并应用", Padding = new Thickness(14, 6, 14, 6), IsDefault = true, Margin = new Thickness(0, 0, 8, 0) };
             okBtn.Click += (s, e) =>
             {
-                cfg.QWeatherHost = hostBox.Password.Trim();
-                cfg.QWeatherKey = keyBox.Password.Trim();
-                cfg.CustomIpApiUrl = ipUrlBox.Password.Trim();
-                // 同步更新已添加天气卡片里的 Key（避免旧卡片覆盖新全局设置）
+                cfg.QWeatherHost = hostBox.Text.Trim();
+                cfg.QWeatherKey = getEffectiveKey();
+                cfg.CustomIpApiUrl = ipUrlBox.Text.Trim();
                 if (cfg.Widgets != null)
                 {
                     foreach (var w in cfg.Widgets)
@@ -176,25 +236,6 @@ namespace DeskWidgets
             dlg.Content = sp;
             dlg.ShowDialog();
             return saved;
-        }
-
-        private static UIElement MakeFieldHeader(string title, bool configured)
-        {
-            var g = new Grid { Margin = new Thickness(0, 0, 0, 4) };
-            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            g.Children.Add(new TextBlock { Text = title, FontSize = 12, FontWeight = FontWeights.SemiBold });
-            var badge = new TextBlock
-            {
-                Text = configured ? "已配置（密文隐藏）" : "未配置",
-                FontSize = 11,
-                Foreground = configured
-                    ? new SolidColorBrush(Color.FromRgb(22, 163, 74))
-                    : new SolidColorBrush(Color.FromRgb(148, 163, 184))
-            };
-            Grid.SetColumn(badge, 1);
-            g.Children.Add(badge);
-            return g;
         }
     }
 }

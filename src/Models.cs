@@ -37,6 +37,15 @@ namespace DeskWidgets
             }
             catch { return ""; }
         }
+
+        public static string MaskHint(string key)
+        {
+            if (string.IsNullOrWhiteSpace(key)) return "";
+            string s = key.Trim();
+            if (s.Length >= 10) return s.Substring(0, 4) + "••••••" + s.Substring(s.Length - 4);
+            if (s.Length >= 5) return s.Substring(0, 2) + "••••" + s.Substring(s.Length - 2);
+            return "••••";
+        }
     }
     public class WidgetInstanceConfig
     {
@@ -284,7 +293,7 @@ namespace DeskWidgets
             {
                 try
                 {
-                    // 落盘前使用当前 Windows 用户 DPAPI 加密敏感 API 信息，不以明文存储在本地文件中
+                    // 仅对 API Key 使用当前 Windows 用户 DPAPI 加密，Host 与普通 URL 保持可读
                     var toSave = new AppConfig
                     {
                         LockAll = cfg.LockAll,
@@ -292,9 +301,9 @@ namespace DeskWidgets
                         AutoThemeEnabled = cfg.AutoThemeEnabled,
                         AutoThemeApps = cfg.AutoThemeApps,
                         AutoThemeSystem = cfg.AutoThemeSystem,
-                        QWeatherHost = SecretStore.Protect(cfg.QWeatherHost),
+                        QWeatherHost = (cfg.QWeatherHost ?? "").Trim(),
                         QWeatherKey = SecretStore.Protect(cfg.QWeatherKey),
-                        CustomIpApiUrl = SecretStore.Protect(cfg.CustomIpApiUrl),
+                        CustomIpApiUrl = (cfg.CustomIpApiUrl ?? "").Trim(),
                         Widgets = new List<WidgetInstanceConfig>()
                     };
                     if (cfg.Widgets != null)
@@ -312,8 +321,7 @@ namespace DeskWidgets
                             {
                                 foreach (var kv in w.Settings)
                                 {
-                                    if (string.Equals(kv.Key, "QWeatherHost", StringComparison.OrdinalIgnoreCase) ||
-                                        string.Equals(kv.Key, "QWeatherKey", StringComparison.OrdinalIgnoreCase))
+                                    if (string.Equals(kv.Key, "QWeatherKey", StringComparison.OrdinalIgnoreCase))
                                     {
                                         copy.Settings[kv.Key] = SecretStore.Protect(Convert.ToString(kv.Value, CultureInfo.InvariantCulture));
                                     }
