@@ -7,7 +7,8 @@ using System.Windows.Media;
 namespace DeskWidgets
 {
     /// <summary>
-    /// 全局 API 配置中心对话框：统一管理天气 API（和风天气）与自定义 IP/地理定位 API，带实时连通性测试
+    /// 全局 API 配置中心对话框：统一管理天气 API（和风天气）与自定义 IP/地理定位 API。
+    /// 所有 API 凭证在界面上使用密文输入框（PasswordBox）隐藏显示，在本地配置文件中使用 Windows DPAPI 加密存储。
     /// </summary>
     public static class ApiSettingsDialog
     {
@@ -38,27 +39,27 @@ namespace DeskWidgets
             });
             sp.Children.Add(new TextBlock
             {
-                Text = "留空也可正常使用，系统会自动回退到免费的 Open-Meteo 天气与国内直连定位。",
+                Text = "所有 API 信息均以密文隐藏并用本机 Windows DPAPI 加密保存；留空则自动使用免费的 Open-Meteo 天气与国内直连定位。",
                 FontSize = 11.5,
                 Foreground = new SolidColorBrush(Color.FromRgb(100, 116, 139)),
                 TextWrapping = TextWrapping.Wrap,
                 Margin = new Thickness(0, 0, 0, 10)
             });
 
-            sp.Children.Add(new TextBlock { Text = "API Host（例如：xxx.re.qweatherapi.com）", FontSize = 12, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 4) });
-            var hostBox = new TextBox
+            sp.Children.Add(MakeFieldHeader("API Host（例如：xxx.re.qweatherapi.com）", !string.IsNullOrWhiteSpace(cfg.QWeatherHost)));
+            var hostBox = new PasswordBox
             {
-                Text = cfg.QWeatherHost ?? "",
+                Password = cfg.QWeatherHost ?? "",
                 FontSize = 13,
                 Padding = new Thickness(8, 5, 8, 5),
                 Margin = new Thickness(0, 0, 0, 10)
             };
             sp.Children.Add(hostBox);
 
-            sp.Children.Add(new TextBlock { Text = "API Key", FontSize = 12, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 4) });
-            var keyBox = new TextBox
+            sp.Children.Add(MakeFieldHeader("API Key", !string.IsNullOrWhiteSpace(cfg.QWeatherKey)));
+            var keyBox = new PasswordBox
             {
-                Text = cfg.QWeatherKey ?? "",
+                Password = cfg.QWeatherKey ?? "",
                 FontSize = 13,
                 Padding = new Thickness(8, 5, 8, 5),
                 Margin = new Thickness(0, 0, 0, 14)
@@ -81,12 +82,13 @@ namespace DeskWidgets
                 FontSize = 11.5,
                 Foreground = new SolidColorBrush(Color.FromRgb(100, 116, 139)),
                 TextWrapping = TextWrapping.Wrap,
-                Margin = new Thickness(0, 0, 0, 8)
+                Margin = new Thickness(0, 0, 0, 6)
             });
 
-            var ipUrlBox = new TextBox
+            sp.Children.Add(MakeFieldHeader("自定义定位 URL", !string.IsNullOrWhiteSpace(cfg.CustomIpApiUrl)));
+            var ipUrlBox = new PasswordBox
             {
-                Text = cfg.CustomIpApiUrl ?? "",
+                Password = cfg.CustomIpApiUrl ?? "",
                 FontSize = 13,
                 Padding = new Thickness(8, 5, 8, 5),
                 Margin = new Thickness(0, 0, 0, 12)
@@ -123,7 +125,7 @@ namespace DeskWidgets
                 testBtn.Content = "测试中…";
                 testBox.Visibility = Visibility.Visible;
                 testText.Text = "正在请求定位与天气接口…";
-                string h = hostBox.Text.Trim(), k = keyBox.Text.Trim(), ipu = ipUrlBox.Text.Trim();
+                string h = hostBox.Password.Trim(), k = keyBox.Password.Trim(), ipu = ipUrlBox.Password.Trim();
                 Task.Run(() => GeoLocateService.TestConnectivity(h, k, ipu)).ContinueWith(t =>
                 {
                     dlg.Dispatcher.BeginInvoke(new Action(() =>
@@ -145,9 +147,9 @@ namespace DeskWidgets
             var okBtn = new Button { Content = "保存并应用", Padding = new Thickness(14, 6, 14, 6), IsDefault = true, Margin = new Thickness(0, 0, 8, 0) };
             okBtn.Click += (s, e) =>
             {
-                cfg.QWeatherHost = hostBox.Text.Trim();
-                cfg.QWeatherKey = keyBox.Text.Trim();
-                cfg.CustomIpApiUrl = ipUrlBox.Text.Trim();
+                cfg.QWeatherHost = hostBox.Password.Trim();
+                cfg.QWeatherKey = keyBox.Password.Trim();
+                cfg.CustomIpApiUrl = ipUrlBox.Password.Trim();
                 // 同步更新已添加天气卡片里的 Key（避免旧卡片覆盖新全局设置）
                 if (cfg.Widgets != null)
                 {
@@ -174,6 +176,25 @@ namespace DeskWidgets
             dlg.Content = sp;
             dlg.ShowDialog();
             return saved;
+        }
+
+        private static UIElement MakeFieldHeader(string title, bool configured)
+        {
+            var g = new Grid { Margin = new Thickness(0, 0, 0, 4) };
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            g.Children.Add(new TextBlock { Text = title, FontSize = 12, FontWeight = FontWeights.SemiBold });
+            var badge = new TextBlock
+            {
+                Text = configured ? "已配置（密文隐藏）" : "未配置",
+                FontSize = 11,
+                Foreground = configured
+                    ? new SolidColorBrush(Color.FromRgb(22, 163, 74))
+                    : new SolidColorBrush(Color.FromRgb(148, 163, 184))
+            };
+            Grid.SetColumn(badge, 1);
+            g.Children.Add(badge);
+            return g;
         }
     }
 }

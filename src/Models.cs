@@ -2,11 +2,42 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Security.Cryptography;
 using System.Text;
 using System.Web.Script.Serialization;
 
 namespace DeskWidgets
 {
+    public static class SecretStore
+    {
+        private const string Prefix = "dpapi:";
+
+        public static string Protect(string plain)
+        {
+            if (string.IsNullOrWhiteSpace(plain)) return "";
+            if (plain.StartsWith(Prefix, StringComparison.Ordinal)) return plain;
+            try
+            {
+                byte[] data = Encoding.UTF8.GetBytes(plain.Trim());
+                byte[] enc = ProtectedData.Protect(data, null, DataProtectionScope.CurrentUser);
+                return Prefix + Convert.ToBase64String(enc);
+            }
+            catch { return plain.Trim(); }
+        }
+
+        public static string Unprotect(string stored)
+        {
+            if (string.IsNullOrWhiteSpace(stored)) return "";
+            if (!stored.StartsWith(Prefix, StringComparison.Ordinal)) return stored.Trim();
+            try
+            {
+                byte[] enc = Convert.FromBase64String(stored.Substring(Prefix.Length));
+                byte[] data = ProtectedData.Unprotect(enc, null, DataProtectionScope.CurrentUser);
+                return Encoding.UTF8.GetString(data).Trim();
+            }
+            catch { return ""; }
+        }
+    }
     public class WidgetInstanceConfig
     {
         public string Id { get; set; }
@@ -124,12 +155,20 @@ namespace DeskWidgets
                             if (!cfg.AutoThemeEnabled.HasValue) cfg.AutoThemeEnabled = true;
                             if (!cfg.AutoThemeApps.HasValue) cfg.AutoThemeApps = true;
                             if (!cfg.AutoThemeSystem.HasValue) cfg.AutoThemeSystem = true;
+                            cfg.QWeatherHost = SecretStore.Unprotect(cfg.QWeatherHost);
+                            cfg.QWeatherKey = SecretStore.Unprotect(cfg.QWeatherKey);
+                            cfg.CustomIpApiUrl = SecretStore.Unprotect(cfg.CustomIpApiUrl);
+                            cfg.Widgets.RemoveAll(w => string.Equals(w.Type, "custom_api", StringComparison.OrdinalIgnoreCase));
                             foreach (var w in cfg.Widgets)
                             {
                                 if (string.IsNullOrWhiteSpace(w.Id)) w.Id = Guid.NewGuid().ToString("N").Substring(0, 8);
                                 if (w.Opacity <= 0.1 || w.Opacity > 1.0) w.Opacity = 1.0;
                                 if (w.Settings == null) w.Settings = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
                                 else w.Settings = new Dictionary<string, object>(w.Settings, StringComparer.OrdinalIgnoreCase);
+
+                                if (w.Settings.ContainsKey("QWeatherHost")) w.Set("QWeatherHost", SecretStore.Unprotect(w.GetString("QWeatherHost")));
+                                if (w.Settings.ContainsKey("QWeatherKey")) w.Set("QWeatherKey", SecretStore.Unprotect(w.GetString("QWeatherKey")));
+
                                 if (string.IsNullOrWhiteSpace(cfg.QWeatherHost) && !string.IsNullOrWhiteSpace(w.GetString("QWeatherHost")))
                                     cfg.QWeatherHost = w.GetString("QWeatherHost").Trim();
                                 if (string.IsNullOrWhiteSpace(cfg.QWeatherKey) && !string.IsNullOrWhiteSpace(w.GetString("QWeatherKey")))
@@ -245,8 +284,48 @@ namespace DeskWidgets
             {
                 try
                 {
+                    // 落盘前使用当前 Windows 用户 DPAPI 加密敏感 API 信息，不以明文存储在本地文件中
+                    var toSave = new AppConfig
+                    {
+                        LockAll = cfg.LockAll,
+                        SnapToGrid = cfg.SnapToGrid,
+                        AutoThemeEnabled = cfg.AutoThemeEnabled,
+                        AutoThemeApps = cfg.AutoThemeApps,
+                        AutoThemeSystem = cfg.AutoThemeSystem,
+                        QWeatherHost = SecretStore.Protect(cfg.QWeatherHost),
+                        QWeatherKey = SecretStore.Protect(cfg.QWeatherKey),
+                        CustomIpApiUrl = SecretStore.Protect(cfg.CustomIpApiUrl),
+                        Widgets = new List<WidgetInstanceConfig>()
+                    };
+                    if (cfg.Widgets != null)
+                    {
+                        foreach (var w in cfg.Widgets)
+                        {
+                            var copy = new WidgetInstanceConfig
+                            {
+                                Id = w.Id, Type = w.Type, Enabled = w.Enabled,
+                                Left = w.Left, Top = w.Top, Size = w.Size,
+                                Topmost = w.Topmost, Locked = w.Locked, Opacity = w.Opacity,
+                                Settings = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase)
+                            };
+                            if (w.Settings != null)
+                            {
+                                foreach (var kv in w.Settings)
+                                {
+                                    if (string.Equals(kv.Key, "QWeatherHost", StringComparison.OrdinalIgnoreCase) ||
+                                        string.Equals(kv.Key, "QWeatherKey", StringComparison.OrdinalIgnoreCase))
+                                    {
+                                        copy.Settings[kv.Key] = SecretStore.Protect(Convert.ToString(kv.Value, CultureInfo.InvariantCulture));
+                                    }
+                                    else copy.Settings[kv.Key] = kv.Value;
+                                }
+                            }
+                            toSave.Widgets.Add(copy);
+                        }
+                    }
+
                     var ser = new JavaScriptSerializer { MaxJsonLength = 8 * 1024 * 1024 };
-                    string json = FormatJson(ser.Serialize(cfg));
+                    string json = FormatJson(ser.Serialize(toSave));
                     string tmp = ConfigPath + ".tmp";
                     File.WriteAllText(tmp, json, new UTF8Encoding(false));
                     if (File.Exists(ConfigPath)) File.Delete(ConfigPath);

@@ -51,7 +51,6 @@ namespace DeskWidgets
         {
             WidgetRegistry.Register(new WeatherWidgetPlugin());
             WidgetRegistry.Register(new SunWidgetPlugin());
-            WidgetRegistry.Register(new CustomApiWidgetPlugin());
         }
 
         private void Run(bool silent)
@@ -525,7 +524,7 @@ namespace DeskWidgets
                 {
                     var timer = new System.Windows.Threading.DispatcherTimer
                     {
-                        Interval = TimeSpan.FromMilliseconds((target == "weather" || target == "custom_api") ? 2600 : 350)
+                        Interval = TimeSpan.FromMilliseconds(target == "weather" ? 2600 : 350)
                     };
                     timer.Tick += (s3, e3) =>
                     {

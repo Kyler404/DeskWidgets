@@ -125,12 +125,12 @@ namespace DeskWidgets
             var cityBox = new TextBox { Text = cfg.GetString("City", ""), FontSize = 13.5, Padding = new Thickness(6, 4, 6, 4), Margin = new Thickness(0, 0, 0, 10) };
             sp.Children.Add(cityBox);
 
-            sp.Children.Add(new TextBlock { Text = "和风天气 Host（可选，留空自动使用 Open-Meteo）", FontSize = 12, Foreground = Brushes.DimGray, Margin = new Thickness(0, 0, 0, 4) });
-            var hostBox = new TextBox { Text = cfg.GetString("QWeatherHost", ""), FontSize = 12.5, Padding = new Thickness(6, 4, 6, 4), Margin = new Thickness(0, 0, 0, 8) };
+            sp.Children.Add(new TextBlock { Text = "和风天气 Host（可选，密文隐藏；留空自动沿用全局 API 设置）", FontSize = 11.5, Foreground = Brushes.DimGray, Margin = new Thickness(0, 0, 0, 4) });
+            var hostBox = new PasswordBox { Password = cfg.GetString("QWeatherHost", ""), FontSize = 12.5, Padding = new Thickness(6, 4, 6, 4), Margin = new Thickness(0, 0, 0, 8) };
             sp.Children.Add(hostBox);
 
-            sp.Children.Add(new TextBlock { Text = "和风天气 API Key（可选）", FontSize = 12, Foreground = Brushes.DimGray, Margin = new Thickness(0, 0, 0, 4) });
-            var keyBox = new TextBox { Text = cfg.GetString("QWeatherKey", ""), FontSize = 12.5, Padding = new Thickness(6, 4, 6, 4), Margin = new Thickness(0, 0, 0, 14) };
+            sp.Children.Add(new TextBlock { Text = "和风天气 API Key（可选，密文隐藏）", FontSize = 11.5, Foreground = Brushes.DimGray, Margin = new Thickness(0, 0, 0, 4) });
+            var keyBox = new PasswordBox { Password = cfg.GetString("QWeatherKey", ""), FontSize = 12.5, Padding = new Thickness(6, 4, 6, 4), Margin = new Thickness(0, 0, 0, 14) };
             sp.Children.Add(keyBox);
 
             var btnRow = new Grid();
@@ -146,8 +146,8 @@ namespace DeskWidgets
                 cfg.Set("City", "");
                 cfg.Set("Lat", null);
                 cfg.Set("Lon", null);
-                cfg.Set("QWeatherHost", hostBox.Text.Trim());
-                cfg.Set("QWeatherKey", keyBox.Text.Trim());
+                cfg.Set("QWeatherHost", hostBox.Password.Trim());
+                cfg.Set("QWeatherKey", keyBox.Password.Trim());
                 saved = true;
                 dlg.DialogResult = true;
             };
@@ -164,8 +164,8 @@ namespace DeskWidgets
                     cfg.Set("Lon", null);
                 }
                 cfg.Set("City", newCity);
-                cfg.Set("QWeatherHost", hostBox.Text.Trim());
-                cfg.Set("QWeatherKey", keyBox.Text.Trim());
+                cfg.Set("QWeatherHost", hostBox.Password.Trim());
+                cfg.Set("QWeatherKey", keyBox.Password.Trim());
                 saved = true;
                 dlg.DialogResult = true;
             };

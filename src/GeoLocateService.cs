@@ -34,10 +34,10 @@ namespace DeskWidgets
 
         public static Tuple<string, string> ResolveQWeatherCreds(WidgetInstanceConfig cfg)
         {
-            string host = cfg != null ? cfg.GetString("QWeatherHost", "").Trim() : "";
-            string key = cfg != null ? cfg.GetString("QWeatherKey", "").Trim() : "";
+            string host = cfg != null ? SecretStore.Unprotect(cfg.GetString("QWeatherHost", "")) : "";
+            string key = cfg != null ? SecretStore.Unprotect(cfg.GetString("QWeatherKey", "")) : "";
 
-            // 若当前组件未存 Key，优先读取全局配置 widgets-config.json（顶级字段或任意已配置组件）
+            // 若当前组件未存 Key，优先读取全局配置 widgets-config.json（自动解密 DPAPI 字段）
             if (string.IsNullOrEmpty(host) || string.IsNullOrEmpty(key))
             {
                 try
@@ -47,14 +47,14 @@ namespace DeskWidgets
                         var appCfg = CreateSerializer().Deserialize<AppConfig>(File.ReadAllText(ConfigStore.ConfigPath, Encoding.UTF8));
                         if (appCfg != null)
                         {
-                            if (string.IsNullOrEmpty(host) && !string.IsNullOrWhiteSpace(appCfg.QWeatherHost)) host = appCfg.QWeatherHost.Trim();
-                            if (string.IsNullOrEmpty(key) && !string.IsNullOrWhiteSpace(appCfg.QWeatherKey)) key = appCfg.QWeatherKey.Trim();
+                            if (string.IsNullOrEmpty(host) && !string.IsNullOrWhiteSpace(appCfg.QWeatherHost)) host = SecretStore.Unprotect(appCfg.QWeatherHost);
+                            if (string.IsNullOrEmpty(key) && !string.IsNullOrWhiteSpace(appCfg.QWeatherKey)) key = SecretStore.Unprotect(appCfg.QWeatherKey);
                             if ((string.IsNullOrEmpty(host) || string.IsNullOrEmpty(key)) && appCfg.Widgets != null)
                             {
                                 foreach (var w in appCfg.Widgets)
                                 {
-                                    string h = w.GetString("QWeatherHost", "").Trim();
-                                    string k = w.GetString("QWeatherKey", "").Trim();
+                                    string h = SecretStore.Unprotect(w.GetString("QWeatherHost", ""));
+                                    string k = SecretStore.Unprotect(w.GetString("QWeatherKey", ""));
                                     if (!string.IsNullOrEmpty(h) && !string.IsNullOrEmpty(k))
                                     {
                                         host = h; key = k; break;
@@ -98,7 +98,7 @@ namespace DeskWidgets
                 {
                     var appCfg = CreateSerializer().Deserialize<AppConfig>(File.ReadAllText(ConfigStore.ConfigPath, Encoding.UTF8));
                     if (appCfg != null && !string.IsNullOrWhiteSpace(appCfg.CustomIpApiUrl))
-                        return appCfg.CustomIpApiUrl.Trim();
+                        return SecretStore.Unprotect(appCfg.CustomIpApiUrl);
                 }
             }
             catch { }
