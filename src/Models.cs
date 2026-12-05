@@ -80,6 +80,7 @@ namespace DeskWidgets
         public bool? AutoThemeSystem { get; set; }
         public string QWeatherHost { get; set; }
         public string QWeatherKey { get; set; }
+        public string CustomIpApiUrl { get; set; }
         public List<WidgetInstanceConfig> Widgets { get; set; }
 
         public AppConfig()

@@ -29,9 +29,9 @@ namespace DeskWidgets
             _app = app;
 
             Title = "桌面小组件中心";
-            Width = 780;
+            Width = 880;
             Height = 680;
-            MinWidth = 720;
+            MinWidth = 760;
             MinHeight = 560;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
             Background = Brush("#FFF4F6FA");
@@ -73,6 +73,11 @@ namespace DeskWidgets
             hdrGrid.Children.Add(titleStack);
 
             var topActions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            var apiBtn = MakePillButton("API 设置", "#FFEDE9FE", "#FF5B21B6");
+            apiBtn.Margin = new Thickness(0, 0, 8, 0);
+            apiBtn.Click += (s, e) => _app.OpenGlobalApiSettings(this);
+            topActions.Children.Add(apiBtn);
+
             var refreshAllBtn = MakePillButton("刷新全部", "#FFF1F5F9", "#FF334155");
             refreshAllBtn.Margin = new Thickness(0, 0, 8, 0);
             refreshAllBtn.Click += (s, e) => _app.RefreshAllWidgets();
@@ -101,7 +106,7 @@ namespace DeskWidgets
             sec1Hdr.Children.Add(new TextBlock { Text = "  点击添加到桌面（支持添加多个同类型组件，如不同城市天气）", FontSize = 12, Foreground = Brush("#FF64748B"), VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(4, 0, 0, 1) });
             mainStack.Children.Add(sec1Hdr);
 
-            _galleryPanel = new System.Windows.Controls.Primitives.UniformGrid { Columns = 2, Margin = new Thickness(0, 0, -12, 16) };
+            _galleryPanel = new System.Windows.Controls.Primitives.UniformGrid { Columns = 3, Margin = new Thickness(0, 0, -12, 16) };
             BuildGallery();
             mainStack.Children.Add(_galleryPanel);
 

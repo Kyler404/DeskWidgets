@@ -51,6 +51,7 @@ namespace DeskWidgets
         {
             WidgetRegistry.Register(new WeatherWidgetPlugin());
             WidgetRegistry.Register(new SunWidgetPlugin());
+            WidgetRegistry.Register(new CustomApiWidgetPlugin());
         }
 
         private void Run(bool silent)
@@ -154,6 +155,7 @@ namespace DeskWidgets
 
             var menu = new Forms.ContextMenuStrip();
             menu.Items.Add("打开小组件中心", null, (s, e) => _wpfApp.Dispatcher.BeginInvoke(new Action(ShowManager)));
+            menu.Items.Add("全局 API 配置…", null, (s, e) => _wpfApp.Dispatcher.BeginInvoke(new Action(() => OpenGlobalApiSettings(_manager))));
 
             var addMenu = new Forms.ToolStripMenuItem("快速添加小组件");
             foreach (var p in WidgetRegistry.All)
@@ -431,6 +433,17 @@ namespace DeskWidgets
             NotifyManagerChanged();
         }
 
+        public void OpenGlobalApiSettings(Window owner)
+        {
+            if (ApiSettingsDialog.Show(Config, owner))
+            {
+                SaveConfig();
+                RefreshAllWidgets();
+                if (_autoTheme != null) _autoTheme.Evaluate(false);
+                NotifyManagerChanged();
+            }
+        }
+
         public void SetManualTheme(bool light)
         {
             if (_autoTheme != null) _autoTheme.SetManualTheme(light);
@@ -512,7 +525,7 @@ namespace DeskWidgets
                 {
                     var timer = new System.Windows.Threading.DispatcherTimer
                     {
-                        Interval = TimeSpan.FromMilliseconds(target == "weather" ? 2500 : 350)
+                        Interval = TimeSpan.FromMilliseconds((target == "weather" || target == "custom_api") ? 2600 : 350)
                     };
                     timer.Tick += (s3, e3) =>
                     {

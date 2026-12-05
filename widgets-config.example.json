@@ -4,6 +4,9 @@
   "AutoThemeEnabled": true,
   "AutoThemeApps": true,
   "AutoThemeSystem": true,
+  "QWeatherHost": "your-api-host.qweatherapi.com",
+  "QWeatherKey": "your-qweather-api-key",
+  "CustomIpApiUrl": "",
   "Widgets": [
     {
       "Id": "weather-1",

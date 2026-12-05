@@ -81,7 +81,11 @@ namespace DeskWidgets
                     (Color)ColorConverter.ConvertFromString("#FFFFE33C"),
                     90.0)
             };
-            b.Clip = new RectangleGeometry(new Rect(0, 0, 310, 96), 14, 14);
+            b.SizeChanged += (s, e) =>
+            {
+                if (b.ActualWidth > 0 && b.ActualHeight > 0)
+                    b.Clip = new RectangleGeometry(new Rect(0, 0, b.ActualWidth, b.ActualHeight), 14, 14);
+            };
             var img = new Image { Stretch = Stretch.UniformToFill };
             byte[] px = SunSceneRenderer.Render(310, 96, 0.48, 225.0, 24.0, 180.0);
             var wb = new WriteableBitmap(310, 96, 96, 96, PixelFormats.Bgra32, null);
