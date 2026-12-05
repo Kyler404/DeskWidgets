@@ -23,6 +23,11 @@
 - 支持按台式机屏幕实际摆放角度固定罗盘朝向（`0°` 正北 / `90°` 正东 / `180°` 正南 / `270°` 正西）
 - **交互**：滚轮前后 ±15 分钟预览全天光影（`Shift` + 滚轮 ±1 小时），双击卡片回到当前实时时间
 
+### 3. 提醒事项 & 仿 macOS 通知弹窗 (`reminders`)
+- 仿 Apple 提醒事项桌面清单，支持一键 `+` 新建提醒、勾选完成、设置定时与重复周期（每天 / 工作日 / 每周 / 每月）及外观自动跟随系统深浅色
+- **仿 macOS 右上角毛玻璃滑入弹窗**：到点自动从屏幕右上角平滑滑入，**不抢占当前输入焦点**，支持悬停暂停收起、系统提示音，以及弹窗内直接点击 **「标记完成」** 或 **「稍后 10 分钟」**
+- 后台全局定时调度：即使提醒事项卡片处于隐藏状态，到达提醒时间依然准时弹窗提示
+
 ## 🚀 快速开始
 
 ### 方式一：直接下载使用
@@ -53,16 +58,18 @@ DeskWidgets/
 │   ├── App.cs                     # 程序入口、单实例唤醒、系统托盘与开机自启
 │   ├── Models.cs                  # 配置模型与 JSON 持久化
 │   ├── ApiSettingsDialog.cs       # 全局 API 配置中心（和风天气 / 自定义定位与连通性测试）
+│   ├── MacNotificationPopup.cs    # 仿 macOS 右上角滑入消息通知弹窗引擎
 │   ├── DesktopPinHelper.cs        # Win32 桌面层贴合与 Win+D 防隐藏引擎
 │   ├── AutoThemeService.cs        # 日出日落自动切换 Windows 深浅色服务
 │   ├── GeoLocateService.cs        # 国内直连 IP + 和风 GeoAPI / 自定义接口共享定位服务
-│   ├── WidgetHostWindow.cs        # 通用无边框透明小组件宿主窗口
+│   ├── WidgetHostWindow.cs        # 通用无边框透明小组件宿主窗口（四边统一阻尼回弹）
 │   ├── ManagerWindow.cs           # 桌面小组件中心管理界面
 │   ├── build.ps1                  # 零依赖一键编译脚本
 │   └── Widgets/
 │       ├── IWidgetPlugin.cs       # 插件接口与注册表
 │       ├── WeatherWidgetPlugin.cs # Mac 风格天气卡片插件
-│       └── SunWidgetPlugin.cs     # 3D 太阳位置光影插件
+│       ├── SunWidgetPlugin.cs     # 3D 太阳位置光影插件
+│       └── RemindersWidgetPlugin.cs # Apple 风格提醒事项卡片与后台定时调度器
 ├── widgets-config.example.json    # 配置文件示例（不含真实密钥）
 ├── LICENSE
 └── README.md

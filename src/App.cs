@@ -26,6 +26,7 @@ namespace DeskWidgets
         private Forms.NotifyIcon _trayIcon;
         private ManagerWindow _manager;
         private AutoThemeService _autoTheme;
+        private ReminderScheduler _reminderScheduler;
         private readonly Dictionary<string, WidgetHostWindow> _hosts = new Dictionary<string, WidgetHostWindow>();
 
         public AppConfig Config { get; private set; }
@@ -51,6 +52,7 @@ namespace DeskWidgets
         {
             WidgetRegistry.Register(new WeatherWidgetPlugin());
             WidgetRegistry.Register(new SunWidgetPlugin());
+            WidgetRegistry.Register(new RemindersWidgetPlugin());
         }
 
         private void Run(bool silent)
@@ -83,8 +85,28 @@ namespace DeskWidgets
             {
                 DesktopPinManager.Initialize();
                 _autoTheme = new AutoThemeService(() => Config);
-                _autoTheme.StateChanged += NotifyManagerChanged;
+                _autoTheme.StateChanged += () =>
+                {
+                    NotifyManagerChanged();
+                    // 系统深浅色变化时同步刷新跟随主题的提醒事项卡片
+                    foreach (var host in _hosts.Values.ToList())
+                    {
+                        if (string.Equals(host.Config.Type, "reminders", StringComparison.OrdinalIgnoreCase))
+                            host.WidgetView.RefreshNow();
+                    }
+                };
                 _autoTheme.Start();
+
+                _reminderScheduler = new ReminderScheduler(
+                    () => Config,
+                    SaveConfig,
+                    id =>
+                    {
+                        WidgetHostWindow h;
+                        if (_hosts.TryGetValue(id, out h)) h.WidgetView.RefreshNow();
+                        NotifyManagerChanged();
+                    });
+                _reminderScheduler.Start();
 
                 SetupTrayIcon();
                 StartWakeListener();
@@ -103,6 +125,7 @@ namespace DeskWidgets
             };
             _wpfApp.Exit += (s, e) =>
             {
+                if (_reminderScheduler != null) _reminderScheduler.Dispose();
                 if (_autoTheme != null) _autoTheme.Dispose();
                 DesktopPinManager.Shutdown();
                 if (_trayIcon != null) { _trayIcon.Visible = false; _trayIcon.Dispose(); }
@@ -510,6 +533,20 @@ namespace DeskWidgets
                 if (string.Equals(target, "manager", StringComparison.OrdinalIgnoreCase))
                 {
                     win = new ManagerWindow(app);
+                }
+                else if (string.Equals(target, "notify", StringComparison.OrdinalIgnoreCase))
+                {
+                    win = MacNotificationManager.CreatePreviewWindow(new MacNotificationRequest
+                    {
+                        AppTitle = "提醒事项",
+                        Title = "下午 15:00 项目评审会议",
+                        Subtitle = "今天 15:00 · 每天",
+                        AccentHex = "#FF007AFF",
+                        PlaySound = false,
+                        AutoCloseSeconds = 0,
+                        OnComplete = () => { },
+                        OnSnooze = () => { }
+                    });
                 }
                 else
                 {
