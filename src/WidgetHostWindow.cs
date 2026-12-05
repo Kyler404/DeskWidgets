@@ -3,6 +3,8 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
+using Forms = System.Windows.Forms;
 
 namespace DeskWidgets
 {
@@ -22,6 +24,11 @@ namespace DeskWidgets
         private readonly MenuItem _topItem;
         private readonly MenuItem _lockItem;
         private readonly MenuItem _sizeRoot;
+
+        private bool _isDragging;
+        private bool _dragMoved;
+        private Point _dragStartCursor;
+        private Point _dragStartWin;
 
         public WidgetInstanceConfig Config { get { return _cfg; } }
         public IWidgetPlugin Plugin { get { return _plugin; } }
@@ -147,6 +154,9 @@ namespace DeskWidgets
             ContextMenu = _menu;
 
             MouseLeftButtonDown += OnLeftDown;
+            MouseMove += OnMouseMoveDrag;
+            MouseLeftButtonUp += OnLeftUp;
+            LostMouseCapture += OnLostCapture;
             MouseWheel += OnWheel;
 
             SourceInitialized += (s, e) =>
@@ -224,6 +234,106 @@ namespace DeskWidgets
             }
         }
 
+        private Point GetCursorDips()
+        {
+            var pt = Forms.Cursor.Position;
+            var src = PresentationSource.FromVisual(this);
+            if (src != null && src.CompositionTarget != null)
+            {
+                return src.CompositionTarget.TransformFromDevice.Transform(new Point(pt.X, pt.Y));
+            }
+            return new Point(pt.X, pt.Y);
+        }
+
+        private Rect GetWorkAreaDipsForPoint(System.Drawing.Point screenPx)
+        {
+            var scr = Forms.Screen.FromPoint(screenPx);
+            var wa = scr.WorkingArea;
+            var src = PresentationSource.FromVisual(this);
+            if (src != null && src.CompositionTarget != null)
+            {
+                var m = src.CompositionTarget.TransformFromDevice;
+                var tl = m.Transform(new Point(wa.Left, wa.Top));
+                var br = m.Transform(new Point(wa.Right, wa.Bottom));
+                return new Rect(tl, br);
+            }
+            return new Rect(wa.Left, wa.Top, wa.Width, wa.Height);
+        }
+
+        private void GetClampBounds(System.Drawing.Point cursorPx, out double minL, out double maxL, out double minT, out double maxT,
+            out bool clampLeft, out bool clampRight, out bool clampTop, out bool clampBottom)
+        {
+            var curScreen = Forms.Screen.FromPoint(cursorPx);
+            var wa = GetWorkAreaDipsForPoint(cursorPx);
+
+            // 卡片外圈有 12px 阴影留白，允许贴近屏幕四边约 6px 视觉边距，手感统一
+            const double shadowPad = 6.0;
+            double w = ActualWidth > 20 ? ActualWidth : 360;
+            double h = ActualHeight > 20 ? ActualHeight : 360;
+
+            minL = wa.Left - shadowPad;
+            maxL = Math.Max(minL, wa.Right - w + shadowPad);
+            minT = wa.Top - shadowPad;
+            maxT = Math.Max(minT, wa.Bottom - h + shadowPad);
+
+            // 多显示器时仅对没有相邻屏幕的外边缘启用阻尼回弹，允许自由跨屏拖动
+            clampLeft = true; clampRight = true; clampTop = true; clampBottom = true;
+            var cb = curScreen.Bounds;
+            foreach (var s in Forms.Screen.AllScreens)
+            {
+                if (s.DeviceName == curScreen.DeviceName) continue;
+                var ob = s.Bounds;
+                bool vOverlap = ob.Bottom > cb.Top && ob.Top < cb.Bottom;
+                bool hOverlap = ob.Right > cb.Left && ob.Left < cb.Right;
+                if (vOverlap && Math.Abs(ob.Right - cb.Left) <= 2) clampLeft = false;
+                if (vOverlap && Math.Abs(ob.Left - cb.Right) <= 2) clampRight = false;
+                if (hOverlap && Math.Abs(ob.Bottom - cb.Top) <= 2) clampTop = false;
+                if (hOverlap && Math.Abs(ob.Top - cb.Bottom) <= 2) clampBottom = false;
+            }
+        }
+
+        private static double ApplyRubberBand(double val, double min, double max, bool clampMin, bool clampMax)
+        {
+            const double factor = 0.28;
+            const double maxOvershoot = 48.0;
+            if (clampMin && val < min)
+            {
+                double over = Math.Min(maxOvershoot, (min - val) * factor);
+                return min - over;
+            }
+            if (clampMax && val > max)
+            {
+                double over = Math.Min(maxOvershoot, (val - max) * factor);
+                return max + over;
+            }
+            return val;
+        }
+
+        private void AnimateTo(double targetLeft, double targetTop)
+        {
+            double fromLeft = Left;
+            double fromTop = Top;
+            bool moveX = Math.Abs(targetLeft - fromLeft) > 0.5;
+            bool moveY = Math.Abs(targetTop - fromTop) > 0.5;
+            if (!moveX && !moveY) return;
+
+            var ease = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.26 };
+            var dur = new Duration(TimeSpan.FromMilliseconds(240));
+
+            if (moveX)
+            {
+                Left = targetLeft;
+                var animX = new DoubleAnimation(fromLeft, targetLeft, dur) { EasingFunction = ease, FillBehavior = FillBehavior.Stop };
+                BeginAnimation(LeftProperty, animX);
+            }
+            if (moveY)
+            {
+                Top = targetTop;
+                var animY = new DoubleAnimation(fromTop, targetTop, dur) { EasingFunction = ease, FillBehavior = FillBehavior.Stop };
+                BeginAnimation(TopProperty, animY);
+            }
+        }
+
         private void OnLeftDown(object sender, MouseButtonEventArgs e)
         {
             if (e.ClickCount == 2)
@@ -234,20 +344,90 @@ namespace DeskWidgets
             var appCfg = _getAppCfg();
             if (_cfg.Locked || (appCfg != null && appCfg.LockAll)) return;
 
-            try { DragMove(); } catch { }
+            // 中止任何未结束的回弹动画，立刻接管拖动
+            BeginAnimation(LeftProperty, null);
+            BeginAnimation(TopProperty, null);
 
-            double left = Left;
-            double top = Top;
+            _isDragging = true;
+            _dragMoved = false;
+            _dragStartCursor = GetCursorDips();
+            _dragStartWin = new Point(Left, Top);
+            CaptureMouse();
+            e.Handled = true;
+        }
+
+        private void OnMouseMoveDrag(object sender, MouseEventArgs e)
+        {
+            if (!_isDragging) return;
+            if (e.LeftButton != MouseButtonState.Pressed)
+            {
+                FinishDrag();
+                return;
+            }
+
+            var cur = GetCursorDips();
+            double dx = cur.X - _dragStartCursor.X;
+            double dy = cur.Y - _dragStartCursor.Y;
+            if (!_dragMoved && Math.Abs(dx) < 2.5 && Math.Abs(dy) < 2.5) return;
+            _dragMoved = true;
+
+            double rawL = _dragStartWin.X + dx;
+            double rawT = _dragStartWin.Y + dy;
+
+            double minL, maxL, minT, maxT;
+            bool cL, cR, cT, cB;
+            GetClampBounds(Forms.Cursor.Position, out minL, out maxL, out minT, out maxT, out cL, out cR, out cT, out cB);
+
+            // 上、下、左、右四边统一的橡皮筋阻尼手感
+            Left = ApplyRubberBand(rawL, minL, maxL, cL, cR);
+            Top = ApplyRubberBand(rawT, minT, maxT, cT, cB);
+        }
+
+        private void OnLeftUp(object sender, MouseButtonEventArgs e)
+        {
+            if (!_isDragging) return;
+            FinishDrag();
+            e.Handled = true;
+        }
+
+        private void OnLostCapture(object sender, MouseEventArgs e)
+        {
+            if (_isDragging) FinishDrag();
+        }
+
+        private void FinishDrag()
+        {
+            _isDragging = false;
+            if (IsMouseCaptured) ReleaseMouseCapture();
+            if (!_dragMoved) return;
+
+            double minL, maxL, minT, maxT;
+            bool cL, cR, cT, cB;
+            GetClampBounds(Forms.Cursor.Position, out minL, out maxL, out minT, out maxT, out cL, out cR, out cT, out cB);
+
+            double targetL = Left;
+            double targetT = Top;
+            if (cL && targetL < minL) targetL = minL;
+            if (cR && targetL > maxL) targetL = maxL;
+            if (cT && targetT < minT) targetT = minT;
+            if (cB && targetT > maxT) targetT = maxT;
+
+            var appCfg = _getAppCfg();
             if (appCfg != null && appCfg.SnapToGrid)
             {
                 const double grid = 8.0;
-                left = Math.Round(left / grid) * grid;
-                top = Math.Round(top / grid) * grid;
-                Left = left;
-                Top = top;
+                targetL = Math.Round(targetL / grid) * grid;
+                targetT = Math.Round(targetT / grid) * grid;
+                if (cL && targetL < minL) targetL = Math.Ceiling(minL / grid) * grid;
+                if (cR && targetL > maxL) targetL = Math.Floor(maxL / grid) * grid;
+                if (cT && targetT < minT) targetT = Math.Ceiling(minT / grid) * grid;
+                if (cB && targetT > maxT) targetT = Math.Floor(maxT / grid) * grid;
             }
-            _cfg.Left = Math.Round(left);
-            _cfg.Top = Math.Round(top);
+
+            AnimateTo(targetL, targetT);
+
+            _cfg.Left = Math.Round(targetL);
+            _cfg.Top = Math.Round(targetT);
             _saveAppCfg();
             _notifyChanged();
         }
