@@ -36,8 +36,8 @@ namespace DeskWidgets
         private readonly WidgetHubApp _app;
         private readonly bool _snapshotMode;
         private readonly TranslateTransform _slide;
-        private readonly Border _card, _monitorTile, _switchTile, _themeTile, _remindTile, _adminPill, _hubBtn, _statusDot;
-        private readonly TextBlock _headerTitle, _statusBadge, _adminText, _hubBtnText;
+        private readonly Border _card, _monitorTile, _switchTile, _themeTile, _remindTile, _hubBtn, _statusDot;
+        private readonly TextBlock _headerTitle, _statusBadge, _hubBtnText;
         private readonly TextBlock _monitorTitle, _monitorSub, _switchTitle, _switchSub;
         private readonly TextBlock _themeTitle, _themeSub, _remindTitle, _remindSub;
         private readonly Canvas _monitorIconCanvas, _switchIconCanvas, _themeIconCanvas, _remindIconCanvas;
@@ -77,7 +77,6 @@ namespace DeskWidgets
         <Grid.ColumnDefinitions>
           <ColumnDefinition Width='*'/>
           <ColumnDefinition Width='Auto'/>
-          <ColumnDefinition Width='Auto'/>
         </Grid.ColumnDefinitions>
 
         <StackPanel Orientation='Horizontal' VerticalAlignment='Center'>
@@ -86,12 +85,8 @@ namespace DeskWidgets
           <TextBlock x:Name='StatusBadge' Text='检测中…' FontSize='11' FontWeight='SemiBold' Foreground='#FF64748B' VerticalAlignment='Center'/>
         </StackPanel>
 
-        <Border x:Name='AdminPill' Grid.Column='1' CornerRadius='9' Padding='7,3' Margin='0,0,6,0' Cursor='Hand' Background='#FFFEF3C7' VerticalAlignment='Center'>
-          <TextBlock x:Name='AdminText' Text='提权免UAC' FontSize='10.5' FontWeight='SemiBold' Foreground='#FF92400E'/>
-        </Border>
-
-        <Border x:Name='HubBtn' Grid.Column='2' CornerRadius='9' Padding='8,3' Cursor='Hand' Background='#140F172A' VerticalAlignment='Center' ToolTip='打开桌面小组件中心'>
-          <TextBlock x:Name='HubBtnText' Text='组件中心' FontSize='10.5' FontWeight='SemiBold' Foreground='#FF334155'/>
+        <Border x:Name='HubBtn' Grid.Column='1' CornerRadius='9' Padding='9,3.5' Cursor='Hand' Background='#140F172A' VerticalAlignment='Center' ToolTip='打开桌面小组件中心'>
+          <TextBlock x:Name='HubBtnText' Text='组件中心' FontSize='11' FontWeight='SemiBold' Foreground='#FF334155'/>
         </Border>
       </Grid>
 
@@ -177,8 +172,6 @@ namespace DeskWidgets
             _headerTitle = (TextBlock)outer.FindName("HeaderTitle");
             _statusDot = (Border)outer.FindName("StatusDot");
             _statusBadge = (TextBlock)outer.FindName("StatusBadge");
-            _adminPill = (Border)outer.FindName("AdminPill");
-            _adminText = (TextBlock)outer.FindName("AdminText");
             _hubBtn = (Border)outer.FindName("HubBtn");
             _hubBtnText = (TextBlock)outer.FindName("HubBtnText");
             _monitorTile = (Border)outer.FindName("MonitorTile");
@@ -200,15 +193,6 @@ namespace DeskWidgets
 
             DrawIcons();
 
-            _adminPill.MouseLeftButtonDown += (s, e) =>
-            {
-                e.Handled = true;
-                if (!SystemControlHelper.IsElevated())
-                {
-                    HidePopup();
-                    _app.RestartAsAdmin();
-                }
-            };
             _hubBtn.MouseLeftButtonDown += (s, e) =>
             {
                 e.Handled = true;
@@ -437,15 +421,6 @@ namespace DeskWidgets
             _remindTile.Background = new SolidColorBrush(tileBg);
             _remindTitle.Foreground = new SolidColorBrush(textMain);
             _remindSub.Foreground = new SolidColorBrush(textMuted);
-
-            bool elevated = SystemControlHelper.IsElevated();
-            _adminPill.Background = new SolidColorBrush(elevated
-                ? (isDark ? Color.FromArgb(48, 52, 199, 89) : Color.FromRgb(220, 252, 231))
-                : (isDark ? Color.FromArgb(56, 255, 149, 0) : Color.FromRgb(254, 243, 199)));
-            _adminText.Text = elevated ? "✓ 免UAC" : "提权免UAC";
-            _adminText.Foreground = new SolidColorBrush(elevated
-                ? (isDark ? Color.FromRgb(134, 239, 172) : Color.FromRgb(22, 101, 52))
-                : (isDark ? Color.FromRgb(253, 224, 71) : Color.FromRgb(146, 64, 14)));
 
             bool wiredOn = _wired != null && _wired.AdminEnabled;
             bool wiredConn = _wired != null && _wired.Connected;

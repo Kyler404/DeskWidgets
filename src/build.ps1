@@ -28,12 +28,15 @@ $refs = @(
     (Join-Path $wpfDir 'WindowsBase.dll')
 )
 
+$manifest = Join-Path $srcDir 'app.manifest'
+
 $cscArgs = @(
     '/nologo'
     '/target:winexe'
     '/optimize+'
     '/platform:anycpu'
     '/utf8output'
+    "/win32manifest:$manifest"
     "/out:$outExe"
 )
 foreach ($r in $refs) { $cscArgs += "/r:$r" }

@@ -637,39 +637,6 @@ namespace DeskWidgets
             NotifyManagerChanged();
         }
 
-        /// <summary>
-        /// 以管理员身份重启本程序（释放单实例锁后再提权启动，此后切换有线/无线网络零 UAC 弹窗）
-        /// </summary>
-        public void RestartAsAdmin()
-        {
-            try
-            {
-                string exePath = Assembly.GetExecutingAssembly().Location;
-                // 先释放互斥锁，让提权后的新实例能顺利接管
-                if (_mutex != null)
-                {
-                    try { _mutex.ReleaseMutex(); } catch { }
-                    _mutex.Dispose();
-                    _mutex = null;
-                }
-                var psi = new System.Diagnostics.ProcessStartInfo
-                {
-                    FileName = exePath,
-                    WorkingDirectory = Path.GetDirectoryName(exePath),
-                    UseShellExecute = true,
-                    Verb = "runas"
-                };
-                System.Diagnostics.Process.Start(psi);
-                ExitApplication();
-            }
-            catch
-            {
-                // 用户取消了 UAC，重新恢复互斥锁继续正常使用
-                bool created;
-                _mutex = new Mutex(true, MutexName, out created);
-            }
-        }
-
         public void ExitApplication()
         {
             IsExiting = true;
