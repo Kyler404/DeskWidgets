@@ -25,6 +25,7 @@ namespace DeskWidgets
         private Thread _wakeThread;
         private Forms.NotifyIcon _trayIcon;
         private ManagerWindow _manager;
+        private ControlCenterPopup _controlCenter;
         private AutoThemeService _autoTheme;
         private ReminderScheduler _reminderScheduler;
         private readonly Dictionary<string, WidgetHostWindow> _hosts = new Dictionary<string, WidgetHostWindow>();
@@ -72,7 +73,6 @@ namespace DeskWidgets
             WidgetRegistry.Register(new WeatherWidgetPlugin());
             WidgetRegistry.Register(new SunWidgetPlugin());
             WidgetRegistry.Register(new RemindersWidgetPlugin());
-            WidgetRegistry.Register(new QuickControlsWidgetPlugin());
         }
 
         private void Run(bool silent)
@@ -109,11 +109,10 @@ namespace DeskWidgets
                 _autoTheme.StateChanged += () =>
                 {
                     NotifyManagerChanged();
-                    // 系统深浅色变化时同步刷新跟随主题的提醒事项与快捷控制卡片
+                    // 系统深浅色变化时同步刷新跟随主题的提醒事项卡片
                     foreach (var host in _hosts.Values.ToList())
                     {
-                        if (string.Equals(host.Config.Type, "reminders", StringComparison.OrdinalIgnoreCase) ||
-                            string.Equals(host.Config.Type, "quick_controls", StringComparison.OrdinalIgnoreCase))
+                        if (string.Equals(host.Config.Type, "reminders", StringComparison.OrdinalIgnoreCase))
                             host.WidgetView.RefreshNow();
                     }
                 };
@@ -197,13 +196,20 @@ namespace DeskWidgets
         {
             _trayIcon = new Forms.NotifyIcon
             {
-                Text = "桌面小组件中心",
+                Text = "桌面小组件中心（左键打开控制中心 / 右键菜单）",
                 Icon = CreateTrayIcon(),
                 Visible = true
             };
-            _trayIcon.DoubleClick += (s, e) => _wpfApp.Dispatcher.BeginInvoke(new Action(ShowManager));
+            _trayIcon.MouseClick += (s, e) =>
+            {
+                if (e.Button == Forms.MouseButtons.Left)
+                {
+                    _wpfApp.Dispatcher.BeginInvoke(new Action(ToggleControlCenter));
+                }
+            };
 
             var menu = new Forms.ContextMenuStrip();
+            menu.Items.Add("打开控制中心（左键托盘图标）", null, (s, e) => _wpfApp.Dispatcher.BeginInvoke(new Action(ToggleControlCenter)));
             menu.Items.Add("打开小组件中心", null, (s, e) => _wpfApp.Dispatcher.BeginInvoke(new Action(ShowManager)));
             menu.Items.Add("全局 API 配置…", null, (s, e) => _wpfApp.Dispatcher.BeginInvoke(new Action(() => OpenGlobalApiSettings(_manager))));
 
@@ -280,6 +286,44 @@ namespace DeskWidgets
                 path.CloseFigure();
                 g.FillPath(br, path);
             }
+        }
+
+        public void ToggleControlCenter()
+        {
+            if (_controlCenter == null)
+            {
+                _controlCenter = new ControlCenterPopup(this);
+            }
+            _controlCenter.ToggleNearTray();
+        }
+
+        public void QuickAddReminder()
+        {
+            var item = RemindersWidgetPlugin.ShowItemEditorDialog(null, null);
+            if (item == null) return;
+
+            var remCfg = Config.Widgets.FirstOrDefault(w => string.Equals(w.Type, "reminders", StringComparison.OrdinalIgnoreCase));
+            if (remCfg == null)
+            {
+                var plugin = WidgetRegistry.Get("reminders");
+                if (plugin == null) return;
+                remCfg = plugin.CreateDefaultConfig("reminders-" + Guid.NewGuid().ToString("N").Substring(0, 6));
+                ReminderItem.SaveList(remCfg, new List<ReminderItem> { item });
+                Config.Widgets.Add(remCfg);
+                SaveConfig();
+                LaunchHost(remCfg);
+                FlashWidget(remCfg.Id);
+            }
+            else
+            {
+                var list = ReminderItem.LoadList(remCfg);
+                list.Add(item);
+                ReminderItem.SaveList(remCfg, list);
+                SaveConfig();
+                WidgetHostWindow host;
+                if (_hosts.TryGetValue(remCfg.Id, out host)) host.WidgetView.RefreshNow();
+            }
+            NotifyManagerChanged();
         }
 
         public void ShowManager()
@@ -633,6 +677,10 @@ namespace DeskWidgets
             {
                 try { host.Close(); } catch { }
             }
+            if (_controlCenter != null)
+            {
+                try { _controlCenter.Close(); } catch { }
+            }
             if (_manager != null)
             {
                 try { _manager.Close(); } catch { }
@@ -653,6 +701,10 @@ namespace DeskWidgets
                 if (string.Equals(target, "manager", StringComparison.OrdinalIgnoreCase))
                 {
                     win = new ManagerWindow(app);
+                }
+                else if (string.Equals(target, "control_center", StringComparison.OrdinalIgnoreCase))
+                {
+                    win = new ControlCenterPopup(app, true);
                 }
                 else if (string.Equals(target, "notify", StringComparison.OrdinalIgnoreCase))
                 {
@@ -681,7 +733,7 @@ namespace DeskWidgets
                 {
                     var timer = new System.Windows.Threading.DispatcherTimer
                     {
-                        Interval = TimeSpan.FromMilliseconds(target == "weather" ? 2600 : (target == "quick_controls" ? 900 : 350))
+                        Interval = TimeSpan.FromMilliseconds(target == "weather" ? 2600 : (target == "control_center" ? 900 : 350))
                     };
                     timer.Tick += (s3, e3) =>
                     {

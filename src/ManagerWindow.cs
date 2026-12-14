@@ -29,10 +29,10 @@ namespace DeskWidgets
             _app = app;
 
             Title = "桌面小组件中心";
-            Width = 820;
-            Height = 720;
-            MinWidth = 740;
-            MinHeight = 580;
+            Width = 880;
+            Height = 680;
+            MinWidth = 760;
+            MinHeight = 560;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
             Background = Brush("#FFF4F6FA");
             FontFamily = new FontFamily("Segoe UI Variable Text, Microsoft YaHei UI");
@@ -65,7 +65,7 @@ namespace DeskWidgets
             });
             titleStack.Children.Add(new TextBlock
             {
-                Text = "贴合桌面层（按 Win+D 不消失）· 关闭窗口后在系统托盘继续运行",
+                Text = "贴合桌面层（按 Win+D 不消失）· 左键单击右下角托盘图标呼出「macOS 控制中心」",
                 FontSize = 12,
                 Foreground = Brush("#FF64748B"),
                 TextTrimming = TextTrimming.CharacterEllipsis,
@@ -107,7 +107,7 @@ namespace DeskWidgets
             sec1Hdr.Children.Add(new TextBlock { Text = "  点击添加到桌面（支持添加多个同类型组件，如不同城市天气）", FontSize = 12, Foreground = Brush("#FF64748B"), VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(4, 0, 0, 1) });
             mainStack.Children.Add(sec1Hdr);
 
-            _galleryPanel = new System.Windows.Controls.Primitives.UniformGrid { Columns = 2, Margin = new Thickness(0, 0, -12, 16) };
+            _galleryPanel = new System.Windows.Controls.Primitives.UniformGrid { Columns = 3, Margin = new Thickness(0, 0, -12, 16) };
             BuildGallery();
             mainStack.Children.Add(_galleryPanel);
 

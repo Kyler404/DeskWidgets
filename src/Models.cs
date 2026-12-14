@@ -167,7 +167,9 @@ namespace DeskWidgets
                             cfg.QWeatherHost = SecretStore.Unprotect(cfg.QWeatherHost);
                             cfg.QWeatherKey = SecretStore.Unprotect(cfg.QWeatherKey);
                             cfg.CustomIpApiUrl = SecretStore.Unprotect(cfg.CustomIpApiUrl);
-                            cfg.Widgets.RemoveAll(w => string.Equals(w.Type, "custom_api", StringComparison.OrdinalIgnoreCase));
+                            cfg.Widgets.RemoveAll(w =>
+                                string.Equals(w.Type, "custom_api", StringComparison.OrdinalIgnoreCase) ||
+                                string.Equals(w.Type, "quick_controls", StringComparison.OrdinalIgnoreCase));
                             foreach (var w in cfg.Widgets)
                             {
                                 if (string.IsNullOrWhiteSpace(w.Id)) w.Id = Guid.NewGuid().ToString("N").Substring(0, 8);

@@ -28,10 +28,11 @@
 - **仿 macOS 右上角毛玻璃滑入弹窗**：到点自动从屏幕右上角平滑滑入，**不抢占当前输入焦点**，支持悬停暂停收起、系统提示音，以及弹窗内直接点击 **「标记完成」** 或 **「稍后 10 分钟」**
 - 后台全局定时调度：即使提醒事项卡片处于隐藏状态，到达提醒时间依然准时弹窗提示
 
-### 4. 快捷控制 (`quick_controls`)
-- 仿 macOS 控制中心极简双键卡片，外观自动跟随系统深浅色
+### 4. 系统托盘「macOS 控制中心」浮层（不占桌面空间）
+- **左键单击**右下角系统托盘图标，即在任务栏上方平滑弹出仿 macOS 控制中心浮层（点击空白处自动收起，任何全屏/最大化窗口下均可随时呼出）
 - **一键关闭显示器**：点击后延迟 420ms 发送 `SC_MONITORPOWER` 熄屏信号，避免松开鼠标瞬间误唤醒屏幕
-- **一键切换有线 / 无线网络**：自动通过 WMI 识别物理有线网卡与无线网卡，一键「关闭有线 + 开启无线」（或再次点击「切回有线」）；支持在管理器底部点击 **「管理员重启(免UAC)」**（并配合管理员模式下勾选「开机自启」注册官方登录计划任务），此后切换网络毫秒级直调 WMI 且**彻底不再弹出 UAC**
+- **一键切换有线 / 无线网络**：自动通过 WMI 识别物理有线网卡与无线网卡，一键「切到无线（关有线 · 开无线）」或反向「切回有线」；在控制中心或管理器点击 **「提权免UAC」**（并配合管理员模式下「开机自启」注册官方登录计划任务）即可全程零 UAC、零黑框切换
+- 附带 **外观深浅色一键切换** 与 **快捷新建提醒** 入口
 
 ## 🚀 快速开始
 
@@ -63,6 +64,8 @@ DeskWidgets/
 │   ├── App.cs                     # 程序入口、单实例唤醒、系统托盘与开机自启
 │   ├── Models.cs                  # 配置模型与 JSON 持久化
 │   ├── ApiSettingsDialog.cs       # 全局 API 配置中心（和风天气 / 自定义定位与连通性测试）
+│   ├── ControlCenterPopup.cs      # 仿 macOS 托盘控制中心浮层（熄屏 / 切网 / 深浅色 / 新建提醒）
+│   ├── SystemControlHelper.cs     # 显示器熄屏与物理网卡识别/无窗口静默切换引擎
 │   ├── MacNotificationPopup.cs    # 仿 macOS 右上角滑入消息通知弹窗引擎
 │   ├── DesktopPinHelper.cs        # Win32 桌面层贴合与 Win+D 防隐藏引擎
 │   ├── AutoThemeService.cs        # 日出日落自动切换 Windows 深浅色服务
@@ -74,8 +77,7 @@ DeskWidgets/
 │       ├── IWidgetPlugin.cs       # 插件接口与注册表
 │       ├── WeatherWidgetPlugin.cs # Mac 风格天气卡片插件
 │       ├── SunWidgetPlugin.cs     # 3D 太阳位置光影插件
-│       ├── RemindersWidgetPlugin.cs # Apple 风格提醒事项卡片与后台定时调度器
-│       └── QuickControlsWidgetPlugin.cs # 仿 macOS 快捷控制卡片（熄屏与有线/无线切换）
+│       └── RemindersWidgetPlugin.cs # Apple 风格提醒事项卡片与后台定时调度器
 ├── widgets-config.example.json    # 配置文件示例（不含真实密钥）
 ├── LICENSE
 └── README.md
