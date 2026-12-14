@@ -144,8 +144,9 @@ namespace DeskWidgets
         }
 
         /// <summary>
-        /// 切换网卡：若本程序已以管理员身份运行，直接进程内调用 WMI Enable/Disable（毫秒级、零 UAC 弹窗）；
-        /// 否则回退到标准 UAC 提权执行。
+        /// 切换网卡（彻底不调用 powershell.exe，永不弹出控制台黑框/蓝框）：
+        /// - 已具管理员权限时：进程内静默调用 netsh / WMI（CreateNoWindow=true，零弹窗、零 UAC）
+        /// - 普通权限时：通过自身 /target:winexe 的 --net-switch 子命令提权执行（无任何 PowerShell/CMD 窗口）
         /// </summary>
         public static Tuple<bool, string> SwitchAdapters(string wiredName, string wifiName, bool toWifi, string wifiSsid)
         {
@@ -154,107 +155,30 @@ namespace DeskWidgets
 
             if (IsElevated())
             {
-                bool wmiOk = TrySwitchViaWmi(wiredName, wifiName, toWifi);
-                if (wmiOk)
-                {
-                    if (toWifi && !string.IsNullOrWhiteSpace(wifiSsid) && !string.IsNullOrEmpty(wifiName))
-                    {
-                        ConnectWifiSsidQuiet(wifiSsid, wifiName);
-                    }
-                    return Tuple.Create(true, "切换成功");
-                }
+                return ExecuteSwitchInProcess(wiredName, wifiName, toWifi, wifiSsid);
             }
 
-            var lines = new List<string>();
-            if (toWifi)
-            {
-                if (!string.IsNullOrEmpty(wiredName))
-                    lines.Add(string.Format("Disable-NetAdapter -Name '{0}' -Confirm:$false -ErrorAction SilentlyContinue", EscapePsSingle(wiredName)));
-                if (!string.IsNullOrEmpty(wifiName))
-                {
-                    lines.Add(string.Format("Enable-NetAdapter -Name '{0}' -Confirm:$false -ErrorAction SilentlyContinue", EscapePsSingle(wifiName)));
-                    if (!string.IsNullOrWhiteSpace(wifiSsid))
-                    {
-                        lines.Add("Start-Sleep -Seconds 2");
-                        lines.Add(string.Format("netsh wlan connect name='{0}' interface='{1}' | Out-Null",
-                            EscapePsSingle(wifiSsid), EscapePsSingle(wifiName)));
-                    }
-                }
-            }
-            else
-            {
-                if (!string.IsNullOrEmpty(wiredName))
-                    lines.Add(string.Format("Enable-NetAdapter -Name '{0}' -Confirm:$false -ErrorAction SilentlyContinue", EscapePsSingle(wiredName)));
-                if (!string.IsNullOrEmpty(wifiName))
-                    lines.Add(string.Format("Disable-NetAdapter -Name '{0}' -Confirm:$false -ErrorAction SilentlyContinue", EscapePsSingle(wifiName)));
-            }
-
-            return RunPowerShell(string.Join("; ", lines), !IsElevated());
-        }
-
-        private static bool TrySwitchViaWmi(string wiredName, string wifiName, bool toWifi)
-        {
             try
             {
-                bool touched = false;
-                using (var searcher = new ManagementObjectSearcher(
-                    "SELECT * FROM Win32_NetworkAdapter WHERE NetConnectionID IS NOT NULL"))
-                using (var results = searcher.Get())
-                {
-                    foreach (ManagementObject mo in results)
-                    {
-                        string id = Convert.ToString(mo["NetConnectionID"] ?? "").Trim();
-                        if (!string.IsNullOrEmpty(wiredName) && string.Equals(id, wiredName, StringComparison.OrdinalIgnoreCase))
-                        {
-                            uint r = Convert.ToUInt32(mo.InvokeMethod(toWifi ? "Disable" : "Enable", null));
-                            if (r == 0) touched = true;
-                        }
-                        else if (!string.IsNullOrEmpty(wifiName) && string.Equals(id, wifiName, StringComparison.OrdinalIgnoreCase))
-                        {
-                            uint r = Convert.ToUInt32(mo.InvokeMethod(toWifi ? "Enable" : "Disable", null));
-                            if (r == 0) touched = true;
-                        }
-                    }
-                }
-                return touched;
-            }
-            catch { return false; }
-        }
-
-        private static void ConnectWifiSsidQuiet(string ssid, string wifiName)
-        {
-            try
-            {
-                System.Threading.Thread.Sleep(1800);
-                string script = string.Format("netsh wlan connect name='{0}' interface='{1}' | Out-Null",
-                    EscapePsSingle(ssid), EscapePsSingle(wifiName));
-                RunPowerShell(script, false);
-            }
-            catch { }
-        }
-
-        private static Tuple<bool, string> RunPowerShell(string psScript, bool elevate)
-        {
-            if (string.IsNullOrWhiteSpace(psScript)) return Tuple.Create(false, "未找到可操作的网络适配器");
-            try
-            {
-                string encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(psScript));
+                string exePath = System.Reflection.Assembly.GetExecutingAssembly().Location;
+                string mode = toWifi ? "wifi" : "wired";
+                string bWired = Convert.ToBase64String(Encoding.UTF8.GetBytes(wiredName ?? ""));
+                string bWifi = Convert.ToBase64String(Encoding.UTF8.GetBytes(wifiName ?? ""));
+                string bSsid = Convert.ToBase64String(Encoding.UTF8.GetBytes(wifiSsid ?? ""));
                 var psi = new ProcessStartInfo
                 {
-                    FileName = "powershell.exe",
-                    Arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -EncodedCommand " + encoded,
-                    UseShellExecute = elevate,
-                    CreateNoWindow = !elevate,
-                    WindowStyle = ProcessWindowStyle.Hidden
+                    FileName = exePath,
+                    Arguments = string.Format("--net-switch {0} {1} {2} {3}", mode, bWired, bWifi, bSsid),
+                    UseShellExecute = true,
+                    Verb = "runas"
                 };
-                if (elevate) psi.Verb = "runas";
                 using (var p = Process.Start(psi))
                 {
-                    if (p == null) return Tuple.Create(false, "无法启动系统网络切换命令");
+                    if (p == null) return Tuple.Create(false, "无法启动提权切换进程");
                     p.WaitForExit(15000);
                     return p.ExitCode == 0
                         ? Tuple.Create(true, "切换成功")
-                        : Tuple.Create(false, "命令返回错误码 " + p.ExitCode);
+                        : Tuple.Create(false, "切换失败（错误码 " + p.ExitCode + "）");
                 }
             }
             catch (System.ComponentModel.Win32Exception ex)
@@ -268,9 +192,108 @@ namespace DeskWidgets
             }
         }
 
-        public static string EscapePsSingle(string val)
+        public static Tuple<bool, string> ExecuteSwitchInProcess(string wiredName, string wifiName, bool toWifi, string wifiSsid)
         {
-            return (val ?? "").Replace("'", "''");
+            bool anyOk = false;
+            var errors = new List<string>();
+
+            if (toWifi)
+            {
+                if (!string.IsNullOrEmpty(wiredName))
+                {
+                    if (SetAdapterAdminState(wiredName, false)) anyOk = true;
+                    else errors.Add("关闭「" + wiredName + "」失败");
+                }
+                if (!string.IsNullOrEmpty(wifiName))
+                {
+                    if (SetAdapterAdminState(wifiName, true)) anyOk = true;
+                    else errors.Add("开启「" + wifiName + "」失败");
+
+                    if (!string.IsNullOrWhiteSpace(wifiSsid))
+                    {
+                        System.Threading.Thread.Sleep(1800);
+                        RunHiddenExe("netsh.exe", string.Format("wlan connect name=\"{0}\" interface=\"{1}\"",
+                            EscapeDoubleQuotes(wifiSsid), EscapeDoubleQuotes(wifiName)));
+                    }
+                }
+            }
+            else
+            {
+                if (!string.IsNullOrEmpty(wiredName))
+                {
+                    if (SetAdapterAdminState(wiredName, true)) anyOk = true;
+                    else errors.Add("开启「" + wiredName + "」失败");
+                }
+                if (!string.IsNullOrEmpty(wifiName))
+                {
+                    if (SetAdapterAdminState(wifiName, false)) anyOk = true;
+                    else errors.Add("关闭「" + wifiName + "」失败");
+                }
+            }
+
+            if (anyOk && errors.Count == 0) return Tuple.Create(true, "切换成功");
+            if (anyOk) return Tuple.Create(true, string.Join("；", errors));
+            return Tuple.Create(false, errors.Count > 0 ? string.Join("；", errors) : "网卡切换失败");
+        }
+
+        private static bool SetAdapterAdminState(string adapterName, bool enable)
+        {
+            // 1. 优先静默调用 netsh.exe（CreateNoWindow=true，UTF-16 参数，零窗口、兼容所有 Wi-Fi 6E / NetAdapterCx 驱动）
+            string args = string.Format("interface set interface name=\"{0}\" admin={1}",
+                EscapeDoubleQuotes(adapterName), enable ? "enabled" : "disabled");
+            if (RunHiddenExe("netsh.exe", args)) return true;
+
+            // 2. 备用：进程内 WMI Enable / Disable
+            try
+            {
+                var scope = new ManagementScope(@"\\.\root\cimv2", new ConnectionOptions { EnablePrivileges = true });
+                scope.Connect();
+                using (var searcher = new ManagementObjectSearcher(scope, new ObjectQuery("SELECT * FROM Win32_NetworkAdapter WHERE NetConnectionID IS NOT NULL")))
+                using (var results = searcher.Get())
+                {
+                    foreach (ManagementObject mo in results)
+                    {
+                        string id = Convert.ToString(mo["NetConnectionID"] ?? "").Trim();
+                        if (string.Equals(id, adapterName, StringComparison.OrdinalIgnoreCase))
+                        {
+                            uint r = Convert.ToUInt32(mo.InvokeMethod(enable ? "Enable" : "Disable", null));
+                            if (r == 0) return true;
+                        }
+                    }
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        private static bool RunHiddenExe(string fileName, string arguments)
+        {
+            try
+            {
+                var psi = new ProcessStartInfo
+                {
+                    FileName = fileName,
+                    Arguments = arguments,
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true
+                };
+                using (var p = Process.Start(psi))
+                {
+                    if (p == null) return false;
+                    p.StandardOutput.ReadToEnd();
+                    p.StandardError.ReadToEnd();
+                    p.WaitForExit(10000);
+                    return p.ExitCode == 0;
+                }
+            }
+            catch { return false; }
+        }
+
+        private static string EscapeDoubleQuotes(string val)
+        {
+            return (val ?? "").Replace("\"", "");
         }
     }
 

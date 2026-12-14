@@ -37,6 +37,18 @@ namespace DeskWidgets
         [STAThread]
         public static void Main(string[] args)
         {
+            // 无窗口静默提权子命令：彻底替代 powershell.exe，杜绝任何控制台弹窗闪现
+            if (args != null && args.Length >= 5 && string.Equals(args[0], "--net-switch", StringComparison.OrdinalIgnoreCase))
+            {
+                bool toWifi = string.Equals(args[1], "wifi", StringComparison.OrdinalIgnoreCase);
+                string wired = DecodeB64(args[2]);
+                string wifi = DecodeB64(args[3]);
+                string ssid = DecodeB64(args[4]);
+                var res = SystemControlHelper.ExecuteSwitchInProcess(wired, wifi, toWifi, ssid);
+                Environment.Exit(res.Item1 ? 0 : 1);
+                return;
+            }
+
             // 支持离线截图验证模式：DeskWidgets.exe --snapshot <manager|sun|weather> <pngPath>
             if (args != null && args.Length >= 3 && string.Equals(args[0], "--snapshot", StringComparison.OrdinalIgnoreCase))
             {
@@ -47,6 +59,12 @@ namespace DeskWidgets
             bool silent = args != null && args.Any(a => string.Equals(a, "--silent", StringComparison.OrdinalIgnoreCase));
             var app = new WidgetHubApp();
             app.Run(silent);
+        }
+
+        private static string DecodeB64(string s)
+        {
+            try { return string.IsNullOrEmpty(s) ? "" : System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(s)); }
+            catch { return ""; }
         }
 
         private static void RegisterBuiltInPlugins()
@@ -114,6 +132,12 @@ namespace DeskWidgets
 
                 SetupTrayIcon();
                 StartWakeListener();
+
+                // 若当前已以管理员模式运行且用户之前开启了普通自启快捷方式，自动无感升级为免 UAC 的登录计划任务
+                if (SystemControlHelper.IsElevated() && File.Exists(StartupShortcutPath))
+                {
+                    SetAutoStart(true);
+                }
 
                 // 启动所有已启用的桌面小组件
                 foreach (var wCfg in Config.Widgets.ToList())
