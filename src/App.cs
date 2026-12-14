@@ -53,6 +53,7 @@ namespace DeskWidgets
             WidgetRegistry.Register(new WeatherWidgetPlugin());
             WidgetRegistry.Register(new SunWidgetPlugin());
             WidgetRegistry.Register(new RemindersWidgetPlugin());
+            WidgetRegistry.Register(new QuickControlsWidgetPlugin());
         }
 
         private void Run(bool silent)
@@ -88,10 +89,11 @@ namespace DeskWidgets
                 _autoTheme.StateChanged += () =>
                 {
                     NotifyManagerChanged();
-                    // 系统深浅色变化时同步刷新跟随主题的提醒事项卡片
+                    // 系统深浅色变化时同步刷新跟随主题的提醒事项与快捷控制卡片
                     foreach (var host in _hosts.Values.ToList())
                     {
-                        if (string.Equals(host.Config.Type, "reminders", StringComparison.OrdinalIgnoreCase))
+                        if (string.Equals(host.Config.Type, "reminders", StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(host.Config.Type, "quick_controls", StringComparison.OrdinalIgnoreCase))
                             host.WidgetView.RefreshNow();
                     }
                 };
@@ -561,7 +563,7 @@ namespace DeskWidgets
                 {
                     var timer = new System.Windows.Threading.DispatcherTimer
                     {
-                        Interval = TimeSpan.FromMilliseconds(target == "weather" ? 2600 : 350)
+                        Interval = TimeSpan.FromMilliseconds(target == "weather" ? 2600 : (target == "quick_controls" ? 900 : 350))
                     };
                     timer.Tick += (s3, e3) =>
                     {

@@ -28,6 +28,11 @@
 - **仿 macOS 右上角毛玻璃滑入弹窗**：到点自动从屏幕右上角平滑滑入，**不抢占当前输入焦点**，支持悬停暂停收起、系统提示音，以及弹窗内直接点击 **「标记完成」** 或 **「稍后 10 分钟」**
 - 后台全局定时调度：即使提醒事项卡片处于隐藏状态，到达提醒时间依然准时弹窗提示
 
+### 4. 快捷控制 (`quick_controls`)
+- 仿 macOS 控制中心桌面卡片，外观自动跟随系统深浅色
+- **一键关闭显示器**：点击后延迟 420ms 发送 `SC_MONITORPOWER` 熄屏信号，避免松开鼠标瞬间误唤醒屏幕
+- **一键切换有线 / 无线网络**：自动识别本机物理有线网卡与无线网卡（自动过滤蓝牙与虚拟/代理网卡），一键「关闭有线 + 开启无线」（或再次点击「切回有线」），并支持底部独立控制有线/无线开关与实时状态显示（切换网卡时通过系统标准 UAC 提权执行 `netsh`）
+
 ## 🚀 快速开始
 
 ### 方式一：直接下载使用
@@ -69,7 +74,8 @@ DeskWidgets/
 │       ├── IWidgetPlugin.cs       # 插件接口与注册表
 │       ├── WeatherWidgetPlugin.cs # Mac 风格天气卡片插件
 │       ├── SunWidgetPlugin.cs     # 3D 太阳位置光影插件
-│       └── RemindersWidgetPlugin.cs # Apple 风格提醒事项卡片与后台定时调度器
+│       ├── RemindersWidgetPlugin.cs # Apple 风格提醒事项卡片与后台定时调度器
+│       └── QuickControlsWidgetPlugin.cs # 仿 macOS 快捷控制卡片（熄屏与有线/无线切换）
 ├── widgets-config.example.json    # 配置文件示例（不含真实密钥）
 ├── LICENSE
 └── README.md
