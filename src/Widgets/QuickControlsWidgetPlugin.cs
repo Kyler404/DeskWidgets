@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Linq;
 using System.Management;
 using System.Runtime.InteropServices;
+using System.Security.Principal;
 using System.Text;
 using System.Threading.Tasks;
 using System.Windows;
@@ -37,8 +38,20 @@ namespace DeskWidgets
         [DllImport("user32.dll")]
         private static extern bool PostMessage(IntPtr hWnd, int Msg, IntPtr wParam, IntPtr lParam);
 
+        public static bool IsElevated()
+        {
+            try
+            {
+                using (var id = WindowsIdentity.GetCurrent())
+                {
+                    return new WindowsPrincipal(id).IsInRole(WindowsBuiltInRole.Administrator);
+                }
+            }
+            catch { return false; }
+        }
+
         /// <summary>
-        /// 延迟 400ms 后关闭显示器，避免松开鼠标左键（MouseUp）瞬间重新唤醒屏幕
+        /// 延迟 420ms 后关闭显示器，避免松开鼠标左键瞬间重新唤醒屏幕
         /// </summary>
         public static void TurnOffMonitorDelayed(Window hostWindow, Action onTriggered)
         {
@@ -66,7 +79,7 @@ namespace DeskWidgets
         };
 
         /// <summary>
-        /// 通过 WMI (Win32_NetworkAdapter) 读取全部物理网卡（原生 Unicode、含已禁用网卡、无任何中文编码乱码、无需管理员权限）
+        /// 通过 WMI (Win32_NetworkAdapter) 读取全部物理网卡（原生 Unicode、含已禁用网卡、无需管理员权限）
         /// </summary>
         public static List<NetAdapterInfo> QueryAdapters()
         {
@@ -86,7 +99,6 @@ namespace DeskWidgets
                         string combined = (connId + " " + desc).ToLowerInvariant();
                         if (IgnoredKeywords.Any(k => combined.Contains(k))) continue;
 
-                        // ConfigManagerErrorCode == 22 表示设备被手动禁用；NetConnectionStatus == 2 表示已连接
                         uint errCode = mo["ConfigManagerErrorCode"] != null ? Convert.ToUInt32(mo["ConfigManagerErrorCode"]) : 0u;
                         bool enabled = errCode != 22u;
                         int connStatus = mo["NetConnectionStatus"] != null ? Convert.ToInt32(mo["NetConnectionStatus"]) : 0;
@@ -132,9 +144,96 @@ namespace DeskWidgets
         }
 
         /// <summary>
-        /// 通过 UTF-16LE Base64 编码执行提权 PowerShell 网卡切换命令（完美兼容中文网卡名与空格，单次 UAC 弹窗）
+        /// 切换网卡：若本程序已以管理员身份运行，直接进程内调用 WMI Enable/Disable（毫秒级、零 UAC 弹窗）；
+        /// 否则回退到标准 UAC 提权执行。
         /// </summary>
-        public static Tuple<bool, string> RunElevatedPowerShell(string psScript)
+        public static Tuple<bool, string> SwitchAdapters(string wiredName, string wifiName, bool toWifi, string wifiSsid)
+        {
+            if (string.IsNullOrEmpty(wiredName) && string.IsNullOrEmpty(wifiName))
+                return Tuple.Create(false, "未检测到可操作的物理网卡");
+
+            if (IsElevated())
+            {
+                bool wmiOk = TrySwitchViaWmi(wiredName, wifiName, toWifi);
+                if (wmiOk)
+                {
+                    if (toWifi && !string.IsNullOrWhiteSpace(wifiSsid) && !string.IsNullOrEmpty(wifiName))
+                    {
+                        ConnectWifiSsidQuiet(wifiSsid, wifiName);
+                    }
+                    return Tuple.Create(true, "切换成功");
+                }
+            }
+
+            var lines = new List<string>();
+            if (toWifi)
+            {
+                if (!string.IsNullOrEmpty(wiredName))
+                    lines.Add(string.Format("Disable-NetAdapter -Name '{0}' -Confirm:$false -ErrorAction SilentlyContinue", EscapePsSingle(wiredName)));
+                if (!string.IsNullOrEmpty(wifiName))
+                {
+                    lines.Add(string.Format("Enable-NetAdapter -Name '{0}' -Confirm:$false -ErrorAction SilentlyContinue", EscapePsSingle(wifiName)));
+                    if (!string.IsNullOrWhiteSpace(wifiSsid))
+                    {
+                        lines.Add("Start-Sleep -Seconds 2");
+                        lines.Add(string.Format("netsh wlan connect name='{0}' interface='{1}' | Out-Null",
+                            EscapePsSingle(wifiSsid), EscapePsSingle(wifiName)));
+                    }
+                }
+            }
+            else
+            {
+                if (!string.IsNullOrEmpty(wiredName))
+                    lines.Add(string.Format("Enable-NetAdapter -Name '{0}' -Confirm:$false -ErrorAction SilentlyContinue", EscapePsSingle(wiredName)));
+                if (!string.IsNullOrEmpty(wifiName))
+                    lines.Add(string.Format("Disable-NetAdapter -Name '{0}' -Confirm:$false -ErrorAction SilentlyContinue", EscapePsSingle(wifiName)));
+            }
+
+            return RunPowerShell(string.Join("; ", lines), !IsElevated());
+        }
+
+        private static bool TrySwitchViaWmi(string wiredName, string wifiName, bool toWifi)
+        {
+            try
+            {
+                bool touched = false;
+                using (var searcher = new ManagementObjectSearcher(
+                    "SELECT * FROM Win32_NetworkAdapter WHERE NetConnectionID IS NOT NULL"))
+                using (var results = searcher.Get())
+                {
+                    foreach (ManagementObject mo in results)
+                    {
+                        string id = Convert.ToString(mo["NetConnectionID"] ?? "").Trim();
+                        if (!string.IsNullOrEmpty(wiredName) && string.Equals(id, wiredName, StringComparison.OrdinalIgnoreCase))
+                        {
+                            uint r = Convert.ToUInt32(mo.InvokeMethod(toWifi ? "Disable" : "Enable", null));
+                            if (r == 0) touched = true;
+                        }
+                        else if (!string.IsNullOrEmpty(wifiName) && string.Equals(id, wifiName, StringComparison.OrdinalIgnoreCase))
+                        {
+                            uint r = Convert.ToUInt32(mo.InvokeMethod(toWifi ? "Enable" : "Disable", null));
+                            if (r == 0) touched = true;
+                        }
+                    }
+                }
+                return touched;
+            }
+            catch { return false; }
+        }
+
+        private static void ConnectWifiSsidQuiet(string ssid, string wifiName)
+        {
+            try
+            {
+                System.Threading.Thread.Sleep(1800);
+                string script = string.Format("netsh wlan connect name='{0}' interface='{1}' | Out-Null",
+                    EscapePsSingle(ssid), EscapePsSingle(wifiName));
+                RunPowerShell(script, false);
+            }
+            catch { }
+        }
+
+        private static Tuple<bool, string> RunPowerShell(string psScript, bool elevate)
         {
             if (string.IsNullOrWhiteSpace(psScript)) return Tuple.Create(false, "未找到可操作的网络适配器");
             try
@@ -144,10 +243,11 @@ namespace DeskWidgets
                 {
                     FileName = "powershell.exe",
                     Arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -EncodedCommand " + encoded,
-                    UseShellExecute = true,
-                    Verb = "runas",
+                    UseShellExecute = elevate,
+                    CreateNoWindow = !elevate,
                     WindowStyle = ProcessWindowStyle.Hidden
                 };
+                if (elevate) psi.Verb = "runas";
                 using (var p = Process.Start(psi))
                 {
                     if (p == null) return Tuple.Create(false, "无法启动系统网络切换命令");
@@ -178,7 +278,7 @@ namespace DeskWidgets
     {
         public string TypeId { get { return "quick_controls"; } }
         public string DisplayName { get { return "快捷控制"; } }
-        public string Description { get { return "仿 macOS 控制中心卡片，一键关闭显示器、一键关闭有线并开启无线网络，实时显示网卡状态"; } }
+        public string Description { get { return "仿 macOS 控制中心卡片，一键关闭显示器、一键关闭有线并开启无线网络（支持管理员模式免弹 UAC）"; } }
         public string Category { get { return "系统与控制"; } }
         public string AccentHex { get { return "#FF34C759"; } }
         public string DefaultSize { get { return "medium"; } }
@@ -189,9 +289,9 @@ namespace DeskWidgets
             {
                 return new List<SizeOption>
                 {
-                    new SizeOption("small", "紧凑尺寸 (292×148，仅核心两键)"),
-                    new SizeOption("medium", "标准尺寸 (344×206，含独立网卡开关)"),
-                    new SizeOption("large", "大尺寸 (384×224，宽敞布局)")
+                    new SizeOption("small", "紧凑尺寸 (292×146)"),
+                    new SizeOption("medium", "标准尺寸 (336×158)"),
+                    new SizeOption("large", "大尺寸 (384×174)")
                 };
             }
         }
@@ -208,9 +308,9 @@ namespace DeskWidgets
                 Opacity = 1.0
             };
             cfg.Set("Theme", "auto");     // auto | light | dark
-            cfg.Set("WiredAdapter", "");  // 留空自动识别有线网卡（如「以太网」）
-            cfg.Set("WifiAdapter", "");   // 留空自动识别无线网卡（如「WLAN 2」）
-            cfg.Set("WifiSsid", "");      // 可选：开启无线后自动连接的 Wi-Fi 名称
+            cfg.Set("WiredAdapter", "");  // 留空自动识别有线网卡
+            cfg.Set("WifiAdapter", "");   // 留空自动识别无线网卡
+            cfg.Set("WifiSsid", "");      // 可选：开启无线后优先连接的 Wi-Fi 名称
             cfg.Set("NotifyOnSwitch", true);
             return cfg;
         }
@@ -291,7 +391,7 @@ namespace DeskWidgets
             var dlg = new Window
             {
                 Title = "快捷控制设置",
-                Width = 400,
+                Width = 410,
                 SizeToContent = SizeToContent.Height,
                 WindowStartupLocation = owner != null && owner.IsVisible ? WindowStartupLocation.CenterOwner : WindowStartupLocation.CenterScreen,
                 ResizeMode = ResizeMode.NoResize,
@@ -302,8 +402,43 @@ namespace DeskWidgets
             if (owner != null && owner.IsVisible) dlg.Owner = owner;
 
             var adapters = SystemControlHelper.QueryAdapters();
-
             var sp = new StackPanel { Margin = new Thickness(18) };
+
+            // 权限状态提示（说明如何免除每次切换网络弹 UAC）
+            bool elevated = SystemControlHelper.IsElevated();
+            var permBanner = new Border
+            {
+                CornerRadius = new CornerRadius(10),
+                Background = new SolidColorBrush(elevated ? Color.FromRgb(220, 252, 231) : Color.FromRgb(254, 243, 199)),
+                Padding = new Thickness(10, 8, 10, 8),
+                Margin = new Thickness(0, 0, 0, 12)
+            };
+            var permGrid = new Grid();
+            permGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            permGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            permGrid.Children.Add(new TextBlock
+            {
+                Text = elevated
+                    ? "✓ 当前已以管理员权限运行，切换网络毫秒级完成且不再弹出 UAC"
+                    : "当前为普通权限，切换网络时会弹出 UAC；点击右侧以管理员重启即可免弹",
+                FontSize = 11.5,
+                Foreground = new SolidColorBrush(elevated ? Color.FromRgb(22, 101, 52) : Color.FromRgb(146, 64, 14)),
+                TextWrapping = TextWrapping.Wrap,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            if (!elevated)
+            {
+                var elevBtn = new Button { Content = "管理员重启", Padding = new Thickness(8, 4, 8, 4), FontSize = 11.5, Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+                elevBtn.Click += (s, e) =>
+                {
+                    dlg.Close();
+                    if (WidgetHubApp.CurrentInstance != null) WidgetHubApp.CurrentInstance.RestartAsAdmin();
+                };
+                Grid.SetColumn(elevBtn, 1);
+                permGrid.Children.Add(elevBtn);
+            }
+            permBanner.Child = permGrid;
+            sp.Children.Add(permBanner);
 
             sp.Children.Add(new TextBlock { Text = "外观主题", FontSize = 12, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 4) });
             var themeBox = new ComboBox { FontSize = 12.5, Padding = new Thickness(6, 4, 6, 4), Margin = new Thickness(0, 0, 0, 10) };
@@ -375,11 +510,8 @@ namespace DeskWidgets
     {
         private readonly WidgetInstanceConfig _cfg;
         private readonly Grid _root;
-        private readonly Border _card, _monitorTile, _switchTile, _wiredPill, _wifiPill;
-        private readonly Border _monitorIconBg, _switchIconBg, _wiredDot, _wifiDot, _statusDot;
+        private readonly Border _card, _monitorTile, _switchTile, _statusDot;
         private readonly TextBlock _headerTitle, _statusBadge, _monitorTitle, _monitorSub, _switchTitle, _switchSub;
-        private readonly TextBlock _wiredTitle, _wiredSub, _wifiTitle, _wifiSub;
-        private readonly Grid _bottomPillsRow;
         private readonly Canvas _monitorIconCanvas, _switchIconCanvas;
         private readonly DispatcherTimer _pollTimer;
 
@@ -398,14 +530,13 @@ namespace DeskWidgets
 
             const string xaml = @"
 <Grid xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'
-      xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' Width='368'>
+      xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' Width='360'>
   <Grid Margin='12'>
     <Border x:Name='Card' CornerRadius='24' Background='#F2FFFFFF' BorderThickness='1' BorderBrush='#18000000'>
       <Border.Effect>
         <DropShadowEffect BlurRadius='18' ShadowDepth='4' Direction='270' Opacity='0.24'/>
       </Border.Effect>
       <StackPanel Margin='15,13,15,15'>
-        <!-- 顶部标题 + 实时网络状态 -->
         <Grid Margin='2,0,2,10'>
           <Grid.ColumnDefinitions>
             <ColumnDefinition Width='*'/>
@@ -418,7 +549,6 @@ namespace DeskWidgets
           </StackPanel>
         </Grid>
 
-        <!-- 核心两键：关闭显示器 + 一键切换有线/无线 -->
         <Grid>
           <Grid.ColumnDefinitions>
             <ColumnDefinition Width='*'/>
@@ -426,9 +556,9 @@ namespace DeskWidgets
             <ColumnDefinition Width='*'/>
           </Grid.ColumnDefinitions>
 
-          <Border x:Name='MonitorTile' Grid.Column='0' CornerRadius='16' Padding='12,11' Cursor='Hand' Background='#140F172A'>
+          <Border x:Name='MonitorTile' Grid.Column='0' CornerRadius='16' Padding='13,12' Cursor='Hand' Background='#140F172A'>
             <StackPanel>
-              <Border x:Name='MonitorIconBg' Width='34' Height='34' CornerRadius='17' Background='#FF5856D6' HorizontalAlignment='Left' Margin='0,0,0,8'>
+              <Border Width='34' Height='34' CornerRadius='17' Background='#FF5856D6' HorizontalAlignment='Left' Margin='0,0,0,9'>
                 <Canvas x:Name='MonitorIconCanvas' Width='18' Height='18'/>
               </Border>
               <TextBlock x:Name='MonitorTitle' Text='关闭显示器' FontSize='13.5' FontWeight='Bold' Foreground='#FF0F172A'/>
@@ -436,51 +566,14 @@ namespace DeskWidgets
             </StackPanel>
           </Border>
 
-          <Border x:Name='SwitchTile' Grid.Column='2' CornerRadius='16' Padding='12,11' Cursor='Hand' Background='#FF007AFF'>
+          <Border x:Name='SwitchTile' Grid.Column='2' CornerRadius='16' Padding='13,12' Cursor='Hand' Background='#FF007AFF'>
             <StackPanel>
-              <Border x:Name='SwitchIconBg' Width='34' Height='34' CornerRadius='17' Background='#38FFFFFF' HorizontalAlignment='Left' Margin='0,0,0,8'>
+              <Border Width='34' Height='34' CornerRadius='17' Background='#38FFFFFF' HorizontalAlignment='Left' Margin='0,0,0,9'>
                 <Canvas x:Name='SwitchIconCanvas' Width='18' Height='18'/>
               </Border>
               <TextBlock x:Name='SwitchTitle' Text='切到无线' FontSize='13.5' FontWeight='Bold' Foreground='White'/>
               <TextBlock x:Name='SwitchSub' Text='关有线 · 开无线' FontSize='11' Foreground='#D8FFFFFF' Margin='0,2,0,0' TextTrimming='CharacterEllipsis'/>
             </StackPanel>
-          </Border>
-        </Grid>
-
-        <!-- 底部独立网卡实时状态与单独开关 -->
-        <Grid x:Name='BottomPillsRow' Margin='0,10,0,0'>
-          <Grid.ColumnDefinitions>
-            <ColumnDefinition Width='*'/>
-            <ColumnDefinition Width='10'/>
-            <ColumnDefinition Width='*'/>
-          </Grid.ColumnDefinitions>
-
-          <Border x:Name='WiredPill' Grid.Column='0' CornerRadius='12' Padding='10,8' Cursor='Hand' Background='#100F172A'>
-            <Grid>
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition Width='Auto'/>
-                <ColumnDefinition Width='*'/>
-              </Grid.ColumnDefinitions>
-              <Border x:Name='WiredDot' Width='8' Height='8' CornerRadius='4' Background='#FF34C759' VerticalAlignment='Center' Margin='0,0,8,0'/>
-              <StackPanel Grid.Column='1'>
-                <TextBlock x:Name='WiredTitle' Text='以太网' FontSize='11.5' FontWeight='SemiBold' Foreground='#FF0F172A' TextTrimming='CharacterEllipsis'/>
-                <TextBlock x:Name='WiredSub' Text='检测中…' FontSize='10.5' Foreground='#FF64748B' TextTrimming='CharacterEllipsis'/>
-              </StackPanel>
-            </Grid>
-          </Border>
-
-          <Border x:Name='WifiPill' Grid.Column='2' CornerRadius='12' Padding='10,8' Cursor='Hand' Background='#100F172A'>
-            <Grid>
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition Width='Auto'/>
-                <ColumnDefinition Width='*'/>
-              </Grid.ColumnDefinitions>
-              <Border x:Name='WifiDot' Width='8' Height='8' CornerRadius='4' Background='#FF94A3B8' VerticalAlignment='Center' Margin='0,0,8,0'/>
-              <StackPanel Grid.Column='1'>
-                <TextBlock x:Name='WifiTitle' Text='WLAN' FontSize='11.5' FontWeight='SemiBold' Foreground='#FF0F172A' TextTrimming='CharacterEllipsis'/>
-                <TextBlock x:Name='WifiSub' Text='检测中…' FontSize='10.5' Foreground='#FF64748B' TextTrimming='CharacterEllipsis'/>
-              </StackPanel>
-            </Grid>
           </Border>
         </Grid>
       </StackPanel>
@@ -494,32 +587,19 @@ namespace DeskWidgets
             _statusDot = (Border)_root.FindName("StatusDot");
             _statusBadge = (TextBlock)_root.FindName("StatusBadge");
             _monitorTile = (Border)_root.FindName("MonitorTile");
-            _monitorIconBg = (Border)_root.FindName("MonitorIconBg");
             _monitorIconCanvas = (Canvas)_root.FindName("MonitorIconCanvas");
             _monitorTitle = (TextBlock)_root.FindName("MonitorTitle");
             _monitorSub = (TextBlock)_root.FindName("MonitorSub");
             _switchTile = (Border)_root.FindName("SwitchTile");
-            _switchIconBg = (Border)_root.FindName("SwitchIconBg");
             _switchIconCanvas = (Canvas)_root.FindName("SwitchIconCanvas");
             _switchTitle = (TextBlock)_root.FindName("SwitchTitle");
             _switchSub = (TextBlock)_root.FindName("SwitchSub");
-            _bottomPillsRow = (Grid)_root.FindName("BottomPillsRow");
-            _wiredPill = (Border)_root.FindName("WiredPill");
-            _wiredDot = (Border)_root.FindName("WiredDot");
-            _wiredTitle = (TextBlock)_root.FindName("WiredTitle");
-            _wiredSub = (TextBlock)_root.FindName("WiredSub");
-            _wifiPill = (Border)_root.FindName("WifiPill");
-            _wifiDot = (Border)_root.FindName("WifiDot");
-            _wifiTitle = (TextBlock)_root.FindName("WifiTitle");
-            _wifiSub = (TextBlock)_root.FindName("WifiSub");
 
             DrawMonitorIcon();
             DrawWifiIcon();
 
             _monitorTile.MouseLeftButtonDown += (s, e) => { e.Handled = true; TriggerMonitorOff(); };
             _switchTile.MouseLeftButtonDown += (s, e) => { e.Handled = true; TriggerSmartNetworkSwitch(); };
-            _wiredPill.MouseLeftButtonDown += (s, e) => { e.Handled = true; TriggerSingleToggle(_wired, true); };
-            _wifiPill.MouseLeftButtonDown += (s, e) => { e.Handled = true; TriggerSingleToggle(_wifi, false); };
 
             _pollTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
             _pollTimer.Tick += (s, e) => RefreshAdaptersAsync();
@@ -532,14 +612,9 @@ namespace DeskWidgets
         private void DrawMonitorIcon()
         {
             _monitorIconCanvas.Children.Clear();
-            var screen = new Rectangle
-            {
-                Width = 14, Height = 10, RadiusX = 2, RadiusY = 2,
-                Stroke = Brushes.White, StrokeThickness = 1.6
-            };
+            var screen = new Rectangle { Width = 14, Height = 10, RadiusX = 2, RadiusY = 2, Stroke = Brushes.White, StrokeThickness = 1.6 };
             Canvas.SetLeft(screen, 2); Canvas.SetTop(screen, 2.5);
             _monitorIconCanvas.Children.Add(screen);
-
             _monitorIconCanvas.Children.Add(new Line { X1 = 9, Y1 = 12.5, X2 = 9, Y2 = 15.2, Stroke = Brushes.White, StrokeThickness = 1.6 });
             _monitorIconCanvas.Children.Add(new Line { X1 = 6, Y1 = 15.4, X2 = 12, Y2 = 15.4, Stroke = Brushes.White, StrokeThickness = 1.6, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round });
         }
@@ -547,16 +622,8 @@ namespace DeskWidgets
         private void DrawWifiIcon()
         {
             _switchIconCanvas.Children.Clear();
-            _switchIconCanvas.Children.Add(new System.Windows.Shapes.Path
-            {
-                Data = Geometry.Parse("M 2.5,6.8 A 9.2,9.2 0 0,1 15.5,6.8"),
-                Stroke = Brushes.White, StrokeThickness = 1.6, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round
-            });
-            _switchIconCanvas.Children.Add(new System.Windows.Shapes.Path
-            {
-                Data = Geometry.Parse("M 5.0,9.8 A 5.8,5.8 0 0,1 13.0,9.8"),
-                Stroke = Brushes.White, StrokeThickness = 1.6, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round
-            });
+            _switchIconCanvas.Children.Add(new System.Windows.Shapes.Path { Data = Geometry.Parse("M 2.5,6.8 A 9.2,9.2 0 0,1 15.5,6.8"), Stroke = Brushes.White, StrokeThickness = 1.6, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round });
+            _switchIconCanvas.Children.Add(new System.Windows.Shapes.Path { Data = Geometry.Parse("M 5.0,9.8 A 5.8,5.8 0 0,1 13.0,9.8"), Stroke = Brushes.White, StrokeThickness = 1.6, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round });
             var dot = new Ellipse { Width = 3.2, Height = 3.2, Fill = Brushes.White };
             Canvas.SetLeft(dot, 7.4); Canvas.SetTop(dot, 12.4);
             _switchIconCanvas.Children.Add(dot);
@@ -575,7 +642,6 @@ namespace DeskWidgets
         private void TriggerSmartNetworkSwitch()
         {
             if (_busy) return;
-            // 若有线当前是启用状态 -> 执行「关闭有线 + 开启无线」；若已关闭有线 -> 一键「开启有线 + 关闭无线」
             bool switchToWifi = _wired == null || _wired.AdminEnabled;
             ExecuteNetworkSwitch(switchToWifi);
         }
@@ -596,32 +662,7 @@ namespace DeskWidgets
             string ssid = _cfg.GetString("WifiSsid", "").Trim();
             bool notify = _cfg.GetBool("NotifyOnSwitch", true);
 
-            var lines = new List<string>();
-            if (toWifi)
-            {
-                if (!string.IsNullOrEmpty(wiredName))
-                    lines.Add(string.Format("Disable-NetAdapter -Name '{0}' -Confirm:$false -ErrorAction SilentlyContinue", SystemControlHelper.EscapePsSingle(wiredName)));
-                if (!string.IsNullOrEmpty(wifiName))
-                {
-                    lines.Add(string.Format("Enable-NetAdapter -Name '{0}' -Confirm:$false -ErrorAction SilentlyContinue", SystemControlHelper.EscapePsSingle(wifiName)));
-                    if (!string.IsNullOrEmpty(ssid))
-                    {
-                        lines.Add("Start-Sleep -Seconds 2");
-                        lines.Add(string.Format("netsh wlan connect name='{0}' interface='{1}' | Out-Null",
-                            SystemControlHelper.EscapePsSingle(ssid), SystemControlHelper.EscapePsSingle(wifiName)));
-                    }
-                }
-            }
-            else
-            {
-                if (!string.IsNullOrEmpty(wiredName))
-                    lines.Add(string.Format("Enable-NetAdapter -Name '{0}' -Confirm:$false -ErrorAction SilentlyContinue", SystemControlHelper.EscapePsSingle(wiredName)));
-                if (!string.IsNullOrEmpty(wifiName))
-                    lines.Add(string.Format("Disable-NetAdapter -Name '{0}' -Confirm:$false -ErrorAction SilentlyContinue", SystemControlHelper.EscapePsSingle(wifiName)));
-            }
-
-            string script = string.Join("; ", lines);
-            Task.Run(() => SystemControlHelper.RunElevatedPowerShell(script)).ContinueWith(t =>
+            Task.Run(() => SystemControlHelper.SwitchAdapters(wiredName, wifiName, toWifi, ssid)).ContinueWith(t =>
             {
                 _root.Dispatcher.BeginInvoke(new Action(() =>
                 {
@@ -644,44 +685,6 @@ namespace DeskWidgets
                             AccentHex = r.Item1 ? (toWifi ? "#FF007AFF" : "#FF34C759") : "#FFFF3B30",
                             PlaySound = true,
                             AutoCloseSeconds = 6
-                        });
-                    }
-                }));
-            });
-        }
-
-        private void TriggerSingleToggle(NetAdapterInfo adapter, bool isWired)
-        {
-            if (_busy || adapter == null) return;
-            _busy = true;
-            bool targetEnable = !adapter.AdminEnabled;
-            string name = adapter.Name;
-            bool notify = _cfg.GetBool("NotifyOnSwitch", true);
-
-            if (isWired) _wiredSub.Text = targetEnable ? "正在启用…" : "正在禁用…";
-            else _wifiSub.Text = targetEnable ? "正在启用…" : "正在禁用…";
-
-            string script = string.Format("{0}-NetAdapter -Name '{1}' -Confirm:$false",
-                targetEnable ? "Enable" : "Disable", SystemControlHelper.EscapePsSingle(name));
-
-            Task.Run(() => SystemControlHelper.RunElevatedPowerShell(script)).ContinueWith(t =>
-            {
-                _root.Dispatcher.BeginInvoke(new Action(() =>
-                {
-                    _busy = false;
-                    if (_disposed) return;
-                    var r = t.IsFaulted ? Tuple.Create(false, t.Exception.GetBaseException().Message) : t.Result;
-                    RefreshAdaptersAsync();
-                    if (notify && !r.Item1)
-                    {
-                        MacNotificationManager.Show(new MacNotificationRequest
-                        {
-                            AppTitle = "快捷控制",
-                            Title = "操作未完成",
-                            Subtitle = r.Item2,
-                            AccentHex = "#FFFF3B30",
-                            PlaySound = false,
-                            AutoCloseSeconds = 5
                         });
                     }
                 }));
@@ -722,17 +725,9 @@ namespace DeskWidgets
 
             _headerTitle.Foreground = new SolidColorBrush(textMain);
             _statusBadge.Foreground = new SolidColorBrush(textMuted);
-
             _monitorTile.Background = new SolidColorBrush(tileBg);
             _monitorTitle.Foreground = new SolidColorBrush(textMain);
             _monitorSub.Foreground = new SolidColorBrush(textMuted);
-
-            _wiredPill.Background = new SolidColorBrush(tileBg);
-            _wiredTitle.Foreground = new SolidColorBrush(textMain);
-            _wiredSub.Foreground = new SolidColorBrush(textMuted);
-            _wifiPill.Background = new SolidColorBrush(tileBg);
-            _wifiTitle.Foreground = new SolidColorBrush(textMain);
-            _wifiSub.Foreground = new SolidColorBrush(textMuted);
 
             bool wiredOn = _wired != null && _wired.AdminEnabled;
             bool wiredConn = _wired != null && _wired.Connected;
@@ -746,12 +741,12 @@ namespace DeskWidgets
             }
             else if (wiredConn)
             {
-                _statusBadge.Text = "有线网络在线";
+                _statusBadge.Text = "有线在线";
                 _statusDot.Background = new SolidColorBrush(Color.FromRgb(52, 199, 89));
             }
             else if (wifiConn)
             {
-                _statusBadge.Text = "无线网络在线";
+                _statusBadge.Text = "无线在线";
                 _statusDot.Background = new SolidColorBrush(Color.FromRgb(0, 122, 255));
             }
             else if (wiredOn || wifiOn)
@@ -765,7 +760,6 @@ namespace DeskWidgets
                 _statusDot.Background = new SolidColorBrush(Color.FromRgb(148, 163, 184));
             }
 
-            // 主切换按钮智能感知当前状态
             if (!_busy)
             {
                 if (wiredOn)
@@ -786,38 +780,18 @@ namespace DeskWidgets
                 }
             }
 
-            _wiredTitle.Text = _wired != null ? _wired.Name : "未检测到有线";
-            _wiredSub.Text = _wired != null ? _wired.StateText : "—";
-            _wiredDot.Background = new SolidColorBrush(
-                wiredConn ? Color.FromRgb(52, 199, 89) : (wiredOn ? Color.FromRgb(255, 149, 0) : Color.FromRgb(148, 163, 184)));
-
-            _wifiTitle.Text = _wifi != null ? _wifi.Name : "未检测到无线";
-            _wifiSub.Text = _wifi != null ? _wifi.StateText : "—";
-            _wifiDot.Background = new SolidColorBrush(
-                wifiConn ? Color.FromRgb(0, 122, 255) : (wifiOn ? Color.FromRgb(255, 149, 0) : Color.FromRgb(148, 163, 184)));
-
-            _status = string.Format("有线({0})：{1} | 无线({2})：{3}",
-                _wiredTitle.Text, _wiredSub.Text, _wifiTitle.Text, _wifiSub.Text);
+            _status = string.Format("有线：{0} | 无线：{1}{2}",
+                _wired != null ? _wired.StateText : "无",
+                _wifi != null ? _wifi.StateText : "无",
+                SystemControlHelper.IsElevated() ? " · 免UAC" : "");
         }
 
         public void ApplyConfig(WidgetInstanceConfig cfg)
         {
             string sz = cfg.Size ?? "medium";
-            if (sz == "small")
-            {
-                _root.Width = 316;
-                _bottomPillsRow.Visibility = Visibility.Collapsed;
-            }
-            else if (sz == "large")
-            {
-                _root.Width = 408;
-                _bottomPillsRow.Visibility = Visibility.Visible;
-            }
-            else
-            {
-                _root.Width = 368;
-                _bottomPillsRow.Visibility = Visibility.Visible;
-            }
+            if (sz == "small") _root.Width = 316;
+            else if (sz == "large") _root.Width = 408;
+            else _root.Width = 360;
             UpdateVisuals();
         }
 
@@ -841,9 +815,15 @@ namespace DeskWidgets
             toWiredMi.Click += (s, e) => ExecuteNetworkSwitch(false);
             menu.Items.Add(toWiredMi);
 
-            var refMi = new MenuItem { Header = "刷新网卡状态" };
-            refMi.Click += (s, e) => RefreshAdaptersAsync();
-            menu.Items.Add(refMi);
+            if (!SystemControlHelper.IsElevated())
+            {
+                var adminMi = new MenuItem { Header = "以管理员身份重启（切换网络免弹 UAC）" };
+                adminMi.Click += (s, e) =>
+                {
+                    if (WidgetHubApp.CurrentInstance != null) WidgetHubApp.CurrentInstance.RestartAsAdmin();
+                };
+                menu.Items.Add(adminMi);
+            }
         }
 
         public void OnHostDoubleClick() { RefreshAdaptersAsync(); }

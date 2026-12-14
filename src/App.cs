@@ -29,6 +29,7 @@ namespace DeskWidgets
         private ReminderScheduler _reminderScheduler;
         private readonly Dictionary<string, WidgetHostWindow> _hosts = new Dictionary<string, WidgetHostWindow>();
 
+        public static WidgetHubApp CurrentInstance { get; private set; }
         public AppConfig Config { get; private set; }
         public AutoThemeService AutoTheme { get { return _autoTheme; } }
         public bool IsExiting { get; private set; }
@@ -58,6 +59,7 @@ namespace DeskWidgets
 
         private void Run(bool silent)
         {
+            CurrentInstance = this;
             bool createdNew;
             _mutex = new Mutex(true, MutexName, out createdNew);
             if (!createdNew)
@@ -474,38 +476,130 @@ namespace DeskWidgets
             NotifyManagerChanged();
         }
 
+        private const string AutoStartTaskName = "DeskWidgetsAutoStart";
+
         private string StartupShortcutPath
         {
             get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Startup), "桌面小组件中心.lnk"); }
         }
 
-        public bool IsAutoStartEnabled() { return File.Exists(StartupShortcutPath); }
+        public bool IsAutoStartEnabled()
+        {
+            if (File.Exists(StartupShortcutPath)) return true;
+            return HasElevatedAutoStartTask();
+        }
+
+        private static bool HasElevatedAutoStartTask()
+        {
+            try
+            {
+                var psi = new System.Diagnostics.ProcessStartInfo
+                {
+                    FileName = "schtasks.exe",
+                    Arguments = "/Query /TN \"" + AutoStartTaskName + "\"",
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true
+                };
+                using (var p = System.Diagnostics.Process.Start(psi))
+                {
+                    p.WaitForExit(2500);
+                    return p.ExitCode == 0;
+                }
+            }
+            catch { return false; }
+        }
 
         public void SetAutoStart(bool enable)
         {
             try
             {
+                string exePath = Assembly.GetExecutingAssembly().Location;
                 if (enable)
                 {
-                    string exePath = Assembly.GetExecutingAssembly().Location;
-                    Type shellType = Type.GetTypeFromProgID("WScript.Shell");
-                    dynamic shell = Activator.CreateInstance(shellType);
-                    dynamic lnk = shell.CreateShortcut(StartupShortcutPath);
-                    lnk.TargetPath = exePath;
-                    lnk.Arguments = "--silent";
-                    lnk.WorkingDirectory = Path.GetDirectoryName(exePath);
-                    lnk.Description = "桌面小组件中心";
-                    lnk.Save();
-                    Marshal.ReleaseComObject(lnk);
-                    Marshal.ReleaseComObject(shell);
+                    if (SystemControlHelper.IsElevated())
+                    {
+                        // 管理员模式下注册官方登录计划任务（Highest 权限），开机静默启动且切换网络彻底免 UAC！
+                        if (File.Exists(StartupShortcutPath)) File.Delete(StartupShortcutPath);
+                        string args = string.Format("/Create /F /TN \"{0}\" /SC ONLOGON /RL HIGHEST /TR \"\\\"{1}\\\" --silent\"",
+                            AutoStartTaskName, exePath);
+                        var psi = new System.Diagnostics.ProcessStartInfo
+                        {
+                            FileName = "schtasks.exe",
+                            Arguments = args,
+                            UseShellExecute = false,
+                            CreateNoWindow = true
+                        };
+                        using (var p = System.Diagnostics.Process.Start(psi)) { p.WaitForExit(4000); }
+                    }
+                    else
+                    {
+                        Type shellType = Type.GetTypeFromProgID("WScript.Shell");
+                        dynamic shell = Activator.CreateInstance(shellType);
+                        dynamic lnk = shell.CreateShortcut(StartupShortcutPath);
+                        lnk.TargetPath = exePath;
+                        lnk.Arguments = "--silent";
+                        lnk.WorkingDirectory = Path.GetDirectoryName(exePath);
+                        lnk.Description = "桌面小组件中心";
+                        lnk.Save();
+                        Marshal.ReleaseComObject(lnk);
+                        Marshal.ReleaseComObject(shell);
+                    }
                 }
-                else if (File.Exists(StartupShortcutPath))
+                else
                 {
-                    File.Delete(StartupShortcutPath);
+                    if (File.Exists(StartupShortcutPath)) File.Delete(StartupShortcutPath);
+                    if (HasElevatedAutoStartTask())
+                    {
+                        var psi = new System.Diagnostics.ProcessStartInfo
+                        {
+                            FileName = "schtasks.exe",
+                            Arguments = "/Delete /F /TN \"" + AutoStartTaskName + "\"",
+                            UseShellExecute = !SystemControlHelper.IsElevated(),
+                            CreateNoWindow = SystemControlHelper.IsElevated(),
+                            WindowStyle = System.Diagnostics.ProcessWindowStyle.Hidden
+                        };
+                        if (!SystemControlHelper.IsElevated()) psi.Verb = "runas";
+                        using (var p = System.Diagnostics.Process.Start(psi)) { p.WaitForExit(4000); }
+                    }
                 }
             }
             catch { }
             NotifyManagerChanged();
+        }
+
+        /// <summary>
+        /// 以管理员身份重启本程序（释放单实例锁后再提权启动，此后切换有线/无线网络零 UAC 弹窗）
+        /// </summary>
+        public void RestartAsAdmin()
+        {
+            try
+            {
+                string exePath = Assembly.GetExecutingAssembly().Location;
+                // 先释放互斥锁，让提权后的新实例能顺利接管
+                if (_mutex != null)
+                {
+                    try { _mutex.ReleaseMutex(); } catch { }
+                    _mutex.Dispose();
+                    _mutex = null;
+                }
+                var psi = new System.Diagnostics.ProcessStartInfo
+                {
+                    FileName = exePath,
+                    WorkingDirectory = Path.GetDirectoryName(exePath),
+                    UseShellExecute = true,
+                    Verb = "runas"
+                };
+                System.Diagnostics.Process.Start(psi);
+                ExitApplication();
+            }
+            catch
+            {
+                // 用户取消了 UAC，重新恢复互斥锁继续正常使用
+                bool created;
+                _mutex = new Mutex(true, MutexName, out created);
+            }
         }
 
         public void ExitApplication()

@@ -239,10 +239,23 @@ namespace DeskWidgets
             opts.Children.Add(_snapGridChk);
             fGrid.Children.Add(opts);
 
+            var adminBtn = MakePillButton(
+                SystemControlHelper.IsElevated() ? "✓ 管理员模式" : "管理员重启(免UAC)",
+                SystemControlHelper.IsElevated() ? "#FFDCFCE7" : "#FFFEF3C7",
+                SystemControlHelper.IsElevated() ? "#FF166534" : "#FF92400E");
+            adminBtn.Margin = new Thickness(0, 0, 8, 0);
+            adminBtn.IsEnabled = !SystemControlHelper.IsElevated();
+            adminBtn.Click += (s, e) => _app.RestartAsAdmin();
+            Grid.SetColumn(adminBtn, 1);
+
+            var rightFooter = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            rightFooter.Children.Add(adminBtn);
+
             var exitBtn = MakePillButton("退出全部小组件", "#FFFEE2E2", "#FFB91C1C");
             exitBtn.Click += (s, e) => _app.ExitApplication();
-            Grid.SetColumn(exitBtn, 1);
-            fGrid.Children.Add(exitBtn);
+            rightFooter.Children.Add(exitBtn);
+            Grid.SetColumn(rightFooter, 1);
+            fGrid.Children.Add(rightFooter);
 
             footer.Child = fGrid;
             Grid.SetRow(footer, 2);
